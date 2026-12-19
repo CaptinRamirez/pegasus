@@ -511,7 +511,7 @@ export class TraderService extends EventEmitter<{ change: [TraderView] }> {
     // long or short
     const inst = this.deps.market.requireInstrument(instId);
     const g = this.config.guardrails;
-    // against the weekly trend (the owner, 2026-11-05: 「小杠杆，仓位小，短空」): the counter risk and leverage, closed after counterMaxHoldMs
+    // against the weekly trend (the owner, 2026-11-05: "low leverage, small size, short-lived shorts"): the counter risk and leverage, closed after counterMaxHoldMs
     const sizing = verdict.counter ? { riskPct: g.counterRiskPct, maxLeverage: g.counterMaxLeverage } : g;
     const closeAt = verdict.counter ? { closeAt: now + g.counterMaxHoldMs } : {};
     const counterNote = 'closeAt' in closeAt ? `, against the weekly trend: ${D(g.counterRiskPct).mul(100).toFixed()}% risk, closed at the market from ${iso(closeAt.closeAt)}` : '';
@@ -570,7 +570,7 @@ export class TraderService extends EventEmitter<{ change: [TraderView] }> {
 
   // ---- the position on the exchange ----
 
-  /** A position against the weekly trend still held at its closeAt is closed at the market, and the control with it (the owner, 2026-11-05: 短空). */
+  /** A position against the weekly trend still held at its closeAt is closed at the market, and the control with it (the owner, 2026-11-05: short-lived shorts). */
   private async closeOverdue(bar: number): Promise<void> {
     const held = this.state.position;
     if (!held || held.closeAt === undefined || held.closeAt > bar || this.closing || !this.livePosition()) return;
@@ -702,7 +702,7 @@ export class TraderService extends EventEmitter<{ change: [TraderView] }> {
   /**
    * The rest of a position whose ladder's first take-profit filled: the exchange moved its stop to the entry price (the
    * cost-price stop); while the mark is beyond the break-even it goes on to it, the fill plus the fees (the owner's
-   * 「成交价加费用」), so that the rest cannot lose. The held stop follows the exchange's either way.
+   * "the fill price plus the fees"), so that the rest cannot lose. The held stop follows the exchange's either way.
    */
   private async stopRestAtBreakEven(held: TraderPosition): Promise<void> {
     const { instId } = this.config;

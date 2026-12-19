@@ -4,6 +4,19 @@ A single-user manual trading terminal for OKX USDT perpetual swaps, with a built
 
 > Personal research project. Nothing here is financial advice. By default it trades on paper: simulated accounts, no orders sent to OKX.
 
+![Terminal with the Signals tab](docs/screenshots/terminal-signals.png)
+
+<details>
+<summary>More screenshots</summary>
+
+**Strategies:** paper books settled on OKX public prices
+![Strategies tab](docs/screenshots/strategies.png)
+
+**Plan:** the regime switch and volatility sizing against its buy-and-hold control
+![Plan tab](docs/screenshots/plan.png)
+
+</details>
+
 ```
 pegasus/
 ├── apps/

@@ -2,7 +2,7 @@
 
 **Purpose.** A single document a developer can use to write a TypeScript OKX v5 client without network access to OKX.
 
-**Scope (from the requester):** manual trading, single user, self-use (手动交易，单用户自用). Broker-program fields (`tag`, injected `clOrdId` prefixes), sub-account order caps and regional entities are noted for completeness but are not required for this use case. Market focus: perpetual swaps (`SWAP`) plus spot/derivative market data.
+**Scope (from the requester):** manual trading, single user, self-use. Broker-program fields (`tag`, injected `clOrdId` prefixes), sub-account order caps and regional entities are noted for completeness but are not required for this use case. Market focus: perpetual swaps (`SWAP`) plus spot/derivative market data.
 
 **Provenance.** Consolidated from five researcher note-sets. No researcher could fetch the official OKX docs (www.okx.com was blocked); every item below is sourced from SDK / client source code or third-party mirrors. Authority ranking used whenever sources disagree:
 1. the official `okxapi/python-okx` SDK (vendor-maintained);

@@ -46,7 +46,8 @@ import type { TraderServiceDeps } from './trader.js';
 
 /**
  * The Claude auto trader in the lead-trader style (TRADER_STYLE=leader, the default since 2026-11-08; the owner:
- * 「我原来得设想是让opus交易员以这几位欧意交易员为榜样」, 「改吧」; freed on 2026-11-14: 「那就放开吧，熔断线就去他妈的。」; the rules in
+ * "my original idea was for the Opus trader to take these OKX traders as its models", "change it"; freed on 2026-11-14:
+ * "then let it loose, to hell with the breaker."; the rules in
  * packages/shared/src/trader.ts, LEADER_RULES and checkLeaderDecision; docs/proposals/claude-auto-trader.md). On the
  * trader's own paper stack it trades LEADER_INSTRUMENTS long or short, in lots, cross margin, no stop order: at every
  * daily close (00:00 UTC, every day), at the recheck time the model named and as soon as the mark reaches a level it
@@ -542,7 +543,7 @@ export class LeaderTraderService extends EventEmitter<{ change: [TraderView] }> 
   }
 
   /**
-   * The liquidation. The owner dropped the breaker on 2026-11-14 (「熔断线就去他妈的」), and the paper exchange never
+   * The liquidation. The owner dropped the breaker on 2026-11-14 ("to hell with the breaker"), and the paper exchange never
    * liquidates a cross position, so the account could go on under zero: the trader does what OKX would at a margin level
    * of 100%. The equity at or under rules.maintenance of the positions' notional closes every position and stops the
    * trader for good. A close that failed is tried again at every look while the trader is halted.

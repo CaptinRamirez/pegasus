@@ -96,7 +96,7 @@ const FUNDING_EVERY_MS = 10 * 60_000;
 const DECIDE_AFTER_MS = 5 * 60_000;
 const LADDER_AFTER_MS = 2 * 60_000;
 const CURVE_KEPT = 20_000;
-// the owner, 2026-11-05: the big direction is held in spot (「拿住大方向就搞现货」): no funding, no liquidation
+// the owner, 2026-11-05: the big direction is held in spot ("to hold the big direction, use spot"): no funding, no liquidation
 const BTC_SPOT = 'BTC-USDT';
 const utcDate = (ts: number): string => new Date(ts).toISOString().slice(0, 10);
 

@@ -1,7 +1,7 @@
 import type { TradeSource, TradeStatus } from '@pegasus/shared';
 import { useT } from '../../i18n';
 
-/** Who opened the trade: 滚仓 / 按信号 / 手动 / 外部. */
+/** Who opened the trade: campaign / signal / manual / external. */
 export function SourceBadge({ source }: { source: TradeSource }) {
   const t = useT();
   return (

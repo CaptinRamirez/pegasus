@@ -602,7 +602,7 @@ OKX protocol. The contract of this document does not change: routes, messages an
   exchange checks no signature), so one or two of the three being set is not an error in this mode.
 - The account is the paper account in `PAPER_STATE_FILE` (default `data/paper-account.json`): balance, positions,
   orders, stops and a funding ledger. Matching, the replay of the time it was not running, funding and what is
-  not simulated (queue position, take-profit) are described in the README ("纸面交易") and in the headers of
+  not simulated (queue position, take-profit) are described in the README ("Paper trading") and in the headers of
   `packages/paper/src/replay.ts`, `funding.ts` and `live-market.ts`. Isolated margin is simulated, the liquidation of
   isolated positions on the mark price included (tier 1 only, in full); cross positions are not liquidated. Its rules
   are in the header of `packages/mock-okx/src/engine/margin.ts`.

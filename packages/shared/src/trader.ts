@@ -163,8 +163,9 @@ export function swingPoints(candles: readonly Candle[], k = 3, n = 8): TraderSwi
 }
 
 /**
- * The weekly trend the code holds entries to (the owner, 2026-11-05: 「周线看macd还有均线吧，还有rsi」, 「周线多头的情况下要十分谨慎
- * 做空，小杠杆，仓位小，短空。如果日线跌把周线结构走坏才考虑反转」). weekly bull: the weekly EMAs in bull alignment, its MACD
+ * The weekly trend the code holds entries to (the owner, 2026-11-05: "on the weekly, look at the MACD and the moving averages, and
+ * the RSI", "with the weekly bullish, be very careful shorting: low leverage, small size, short-lived shorts. Only
+ * consider a reversal if a daily decline breaks the weekly structure"). weekly bull: the weekly EMAs in bull alignment, its MACD
  * histogram above 0, its RSI14 above 50 and the last daily close not below the weekly EMA21 (below it the daily has broken
  * the weekly structure); bear: the reverse; null otherwise. counterSide is the side against it (sized and held by the
  * counter guardrails); barredSide the side no entry may take: short while the daily RSI14 is below 30, long above 70.
@@ -192,10 +193,10 @@ export function traderTrend(frames: readonly TraderFrame[]): TraderTrend {
 
 /**
  * Why the code holds every entry at this moment (the owner, 2026-11-07, after three stops on 2026-11-04, the day after
- * the US midterm election, two of them shorts against the weekly: 「无趋势就不下单不就得了？」, 「11 04是美国中期选举后的那几天，应该
- * 小心才对」): no weekly trend; a big scheduled event (TRADER_BIG_EVENTS, and the calendar's high-impact US releases matching
+ * the US midterm election, two of them shorts against the weekly: "no trend, no order: isn't that simple?", "11-04 was in the days after the US
+ * midterm election; we should have been careful"): no weekly trend; a big scheduled event (TRADER_BIG_EVENTS, and the calendar's high-impact US releases matching
  * TRADER_BIG_RELEASE) from two hours before it to the end of the UTC day after its day; the last 24 hours' range beyond
- * TRADER_RANGE_ATR daily ATRs (a big move has happened: the owner, 2026-10, 「有大动作就等，局势明朗再说」). One sentence each,
+ * TRADER_RANGE_ATR daily ATRs (a big move has happened: the owner, 2026-10, "after a big move, wait until the picture is clear"). One sentence each,
  * for the model and the log; empty when entries are open.
  */
 export const TRADER_BIG_EVENTS: ReadonlyArray<{ time: number; title: string }> = [
@@ -210,7 +211,7 @@ const DAY_MS = 24 * 3_600_000;
 
 export function traderHolds(input: { now: number; trend: TraderTrend; frames: readonly TraderFrame[]; calendar: ReadonlyArray<Pick<TraderMacroEvent, 'time' | 'title' | 'country' | 'impact'>> }): string[] {
   const out: string[] = [];
-  if (input.trend.weekly === null) out.push('no weekly trend (the owner, 2026-11-07: 「无趋势就不下单」)');
+  if (input.trend.weekly === null) out.push('no weekly trend (the owner, 2026-11-07: "no trend, no order")');
   const events = [...TRADER_BIG_EVENTS, ...input.calendar.filter((e) => e.country === 'USD' && e.impact === 'High' && TRADER_BIG_RELEASE.test(e.title))];
   const big = events.find((e) => input.now >= e.time - 2 * 3_600_000 && input.now < Math.floor(e.time / DAY_MS) * DAY_MS + 2 * DAY_MS);
   if (big) out.push(`big event: ${big.title} at ${new Date(big.time).toISOString()}, no entry until ${new Date(Math.floor(big.time / DAY_MS) * DAY_MS + 2 * DAY_MS).toISOString()} (the owner, 2026-11-07)`);
@@ -343,7 +344,7 @@ export interface TraderGuardrails {
 }
 
 // The owner on 2026-10-27, paper money: trade it all out; no pause after losses; a day stops at half the equity. The risk
-// per trade was a tenth of the equity until 2026-11-05, when the owner lowered it to 5% (「可以」, after the tests showed
+// per trade was a tenth of the equity until 2026-11-05, when the owner lowered it to 5% ("fine", after the tests showed
 // that a smaller position cuts drawdowns better than any timing rule); a stop closer than 0.5% cannot use it in full at 10x.
 export const DEFAULT_TRADER_GUARDRAILS: TraderGuardrails = {
   riskPct: '0.05',
@@ -356,7 +357,7 @@ export const DEFAULT_TRADER_GUARDRAILS: TraderGuardrails = {
   sessionEndHour: 24,
   maxLeverage: '10',
   maxLimitDistancePct: '0.02',
-  // the owner on 2026-11-05: against the weekly trend 「小杠杆，仓位小，短空」, then 2% risk, 3x at most, 12 hours
+  // the owner on 2026-11-05: against the weekly trend "low leverage, small size, short-lived shorts", then 2% risk, 3x at most, 12 hours
   counterRiskPct: '0.02',
   counterMaxLeverage: '3',
   counterMaxHoldMs: 12 * 3_600_000,
@@ -492,8 +493,8 @@ export type TraderVerdict =
   | { ok: false; action: TraderAction; reason: string };
 
 /**
- * The ladder take-profit (the owner, 2026-11-03: 「问题在于亏钱能亏到止损，赢钱就赢不到止盈」, then 「其实这个跟阶梯止盈止损是一样
- * 的吧」, 「做吧」): every entry closes TRADER_TP1_SHARE of the position once the price has gone TRADER_TP1_R times the stop's
+ * The ladder take-profit (the owner, 2026-11-03: "the problem is that losses run all the way to the stop while wins
+ * never reach the take-profit", then "isn't this really the same as a laddered take-profit and stop?", "do it"): every entry closes TRADER_TP1_SHARE of the position once the price has gone TRADER_TP1_R times the stop's
  * distance its way, the rest at the model's target; when the first leg fills the stop of the rest moves to the break-even.
  */
 export const TRADER_TP1_R = '0.5';
@@ -506,7 +507,7 @@ export function ladderFirstTarget(side: 'long' | 'short', entryPx: DecimalInput,
 }
 
 /**
- * The break-even of a position (the owner, 2026-10-28: 「成交价加费用」): the entry fill moved by the round trip's fees
+ * The break-even of a position (the owner, 2026-10-28: "the fill price plus the fees"): the entry fill moved by the round trip's fees
  * (both legs at the taker fee) and by the funding: `fundingPoints` is what the position received per coin, in price points
  * (paid: negative, so it raises a long's break-even). Rounded to `tickSz` away from the entry.
  */
@@ -636,11 +637,13 @@ export function traderSize(input: { equity: DecimalInput; entryPx: DecimalInput;
 
 /**
  * The owner, 2026-11-08, after the study of five OKX lead traders (data/leader-scripts/, docs/proposals/paper-books-
- * 2026-11.md, the sixth book): 「我原来得设想是让opus交易员以这几位欧意交易员为榜样」, then 「改吧」. The first rules kept the
+ * 2026-11.md, the sixth book): "my original idea was for the Opus trader to take these OKX traders as its models", then
+ * "change it". The first rules kept the
  * traders' structure tight: long only, a lot of a tenth of the equity, the next lot a daily ATR under the last, five lots
  * a coin, all lots at most the equity, no sale at a loss in practice, a breaker at a 40% loss. The owner, 2026-11-13:
- * 「你这交易员有问题，这不是属于抗大单赚小钱么？」 and 「现在的交易员太死板了，做法不像是他们的风格」; 2026-11-14, to the proposal
- * to free it: 「那就放开吧，熔断线就去他妈的。」 What the code keeps now (LEADER_RULES, checkLeaderDecision): LEADER_INSTRUMENTS,
+ * "something is wrong with this trader: isn't this carrying big losses to make small gains?" and "the trader is too
+ * rigid now; this is not how they trade"; 2026-11-14, to the proposal
+ * to free it: "then let it loose, to hell with the breaker." What the code keeps now (LEADER_RULES, checkLeaderDecision): LEADER_INSTRUMENTS,
  * either side, one side a coin at a time, a lot of the size the model names, all positions at most maxExposure of the
  * equity, cross margin, no stop order, no breaker. The paper exchange never liquidates a cross position, so the trader
  * does what the exchange would: the equity at or under `maintenance` of the positions' notional closes everything and

@@ -1,412 +1,412 @@
-# Pegasus 低频永续合约交易框架（已存档）
+# Pegasus low-frequency perpetual-swap trading framework (archived)
 
-> **存档，2026-10-05。** 董事会批准第 0 关之后，这套 55 日突破框架不再是 Pegasus 的交易框架，现行框架见 [`docs/strategy.md`](../strategy.md)。SIGNALS 标签页和 `pnpm backtest` 仍按本文实现，代码保留；文中的章节号被代码注释引用，所以本文原样保留，不再更新。
+> **Archived, 2026-10-05.** Since stage 0 of the campaign was approved, this 55-day breakout framework is no longer Pegasus's trading framework; the current one is the campaign rule (`packages/shared/src/campaign.ts`). The SIGNALS tab and `pnpm backtest` still implement this document and the code is kept; code comments cite its section numbers, so it is kept as it is and no longer updated.
 
-> 这份文档是写给你自己的操作手册和认知地图。目标不是预测行情，而是在一个绝大多数参与者亏钱的市场里，成为长期活下来并稳定收取风险溢价的少数人。
+> This document is an operating manual and a map of the terrain, written for the trader using it. The goal is not to predict the market but, in a market where most participants lose money, to be one of the few who survive for the long run and steadily collect a risk premium.
 >
-> 所有数字都是起点，不是真理。它们必须在你自己的回测和模拟盘里被验证、修改。本文已经过三轮独立审稿（量化、永续市场结构、资深交易员视角）和一轮证据审查（`docs/edge-research.md`），但它仍然可能错，市场也会变。
+> Every number here is a starting point, not a truth. Each must be checked and revised in your own backtests and paper trading. The document has been through three independent reviews (quant, perpetual-market structure, senior-trader view) and one evidence review (`docs/edge-research-en.md`), but it can still be wrong, and markets change.
 
 ---
 
-## 0. 先建立正确的世界观
+## 0. The right picture of the world first
 
-### 0.1 你在和谁竞争
+### 0.1 Who you compete with
 
-永续合约市场里的对手盘大致是四类人：做市商和高频（吃点差和微小的定价偏差，毫秒级）、量化基金和大户（系统化地收取趋势、套利、资金费溢价）、散户（情绪驱动、高杠杆、追涨杀跌）、以及被强平的人（被动卖出或买入，不计成本）。
+The counterparties in perpetual swaps fall into roughly four groups: market makers and high-frequency traders (earning the spread and tiny mispricings, at the millisecond scale), quant funds and large players (systematically collecting trend, arbitrage and funding premia), retail traders (emotional, highly leveraged, chasing moves), and the liquidated (forced to sell or buy at any price).
 
-你在毫秒级、在信息和资金量上都没有优势。你唯一可能有的优势是：
+You have no edge at the millisecond scale, in information or in capital. The only edges you may have are:
 
-1. **时间尺度**：持仓几天到几周，这个尺度上高频不参与，大多数散户没有耐心。
-2. **承受力**：你不需要每月出报表，可以忍受长时间的横盘亏损，等趋势来。
-3. **纪律**：按规则交易，而不是按感觉。这是最便宜也最稀缺的优势。
+1. **Time scale:** holding for days to weeks, a scale where high-frequency traders do not play and most retail traders lack the patience.
+2. **Tolerance:** you report to no one monthly, so you can sit through long flat periods of small losses waiting for a trend.
+3. **Discipline:** trading by rules, not by feel. This is the cheapest and the scarcest edge.
 
-你的收益不来自“看对”，而来自**系统性地站在被迫交易者的对面**，并且在错的时候亏得少，对的时候拿得住。
+Your returns do not come from "being right" but from **systematically standing on the other side of forced traders**, losing little when wrong and holding on when right.
 
-### 0.2 收益从哪里来：三种来源
+### 0.2 Where returns come from: three sources
 
-- **风险溢价**：承担别人不愿承担的风险而获得的补偿。趋势跟踪本质上是承担“长期横盘、频繁小亏”的风险来换取“大趋势时的大利润”；资金费套利是承担对手方和回撤风险来换取持续现金流。
-- **行为性低效**：恐慌、贪婪、羊群、锚定。表现为过度反应（极端单日行情后的反转）和反应不足（趋势的持续）。
-- **结构性资金流**：强平连锁反应、资金费结算、期权到期的 gamma 对冲、ETF 申赎、稳定币增发。这些流动不是为了赚钱，而是被迫发生的，因此可以被预期。
+- **Risk premia:** compensation for bearing risks others do not want. Trend following essentially bears the risk of "long flat periods and frequent small losses" in exchange for "large profits in big trends"; funding arbitrage bears counterparty and drawdown risk in exchange for a steady cash flow.
+- **Behavioural inefficiency:** panic, greed, herding, anchoring. It shows as over-reaction (reversals after extreme single days) and under-reaction (the persistence of trends).
+- **Structural flows:** liquidation cascades, funding settlements, gamma hedging around option expiries, ETF creations and redemptions, stablecoin issuance. These flows are not trying to make money; they are forced, and therefore predictable.
 
-你的策略要能明确回答：**我赚的是哪一种钱？对手是谁？他为什么愿意给我这个钱？**说不清楚的策略就是运气。
+Your strategy must be able to answer clearly: **which kind of money am I earning? Who is the counterparty? Why are they willing to give it to me?** A strategy that cannot answer is luck.
 
-### 0.3 四条铁律
+### 0.3 Four iron rules
 
-1. **先活下来**：破产是不可逆的，一切规则服从于此。
-2. **用期望值思考**：单笔盈亏毫无意义，只有分布有意义。
-3. **风险是你唯一能控制的变量**：方向、幅度、时间你都控制不了，只有仓位和止损在你手里。
-4. **过程优于结果**：按规则做的亏损是好交易，违规的盈利是坏交易。长期看，这两种交易的结局会调换。
-
----
-
-## 1. 永续合约的市场结构
-
-不理解这些机制，就不知道自己的钱是怎么没的。
-
-### 1.1 资金费率 (funding)
-
-永续合约没有到期日，用资金费把合约价格锚在现货指数附近。合约价高于指数时，多头付钱给空头；反之空头付钱给多头。钱在多空之间转移，不经过交易所。
-
-结算周期因合约而异：BTC、ETH 的 USDT 永续目前每 8 小时结算（UTC 00:00 / 08:00 / 16:00），部分合约是 4 小时。资金费触及上限或下限时，OKX 会把该合约的结算周期临时缩短（8h → 4h → 2h → 1h），溢价回落后再恢复。所以本文所有写成“/8h”的阈值都指**折算到 8 小时**的值：折算值 = 单次结算费率 × (8 ÷ 该次结算的周期小时数)；周期可以从 `funding-rate-history` 返回的 fundingTime 间隔推出。做过滤时看 OKX 实时显示的“预测资金费率”，不要只看已结算值（滞后最多一天）。
-
-量级参考（折算到 8h）：
-
-- 0.01% 是基准（约 11% 年化）。
-- 0.05% ≈ 55% 年化，已经是很拥挤的多头。
-- 0.1% 以上 ≈ 110% 年化，极端。
-
-资金费对低频交易者有两层意义：**成本**（持仓几周时，持续付费会吃掉大半利润）和**信号**（极端资金费意味着一边的人太多，强平连锁反应随时可能从那边开始）。
-
-### 1.2 标记价格与强平
-
-强平看标记价（指数 + 资金费基差的平滑值），不看最新成交价。这保护你不被插针强平，也意味着盘口上看到的价格不是你的生死线。
-
-强平是**被迫交易**：一个仓位被强平时，系统以市价卖出或买入，推动价格，触发下一批强平。这就是“瀑布”。高杠杆的一边越拥挤（看 OI 和资金费），瀑布越猛。低频交易者的机会之一就是在瀑布结束后承接。
-
-### 1.3 持仓量 (OI)、基差、多空比
-
-- **OI 上升 + 价格上涨**：新多头进场，趋势有燃料但也在积累脆弱性。
-- **OI 下降 + 价格暴跌**：去杠杆，强平在发生。当 OI 跌不动了，抛压往往也结束了。
-- **基差**（季度合约 − 现货）：牛市时年化 10% 到 30% 以上，是机构资金费套利的温度计。
-
-### 1.4 加密市场的统计特征
-
-- **肥尾**：BTC 单日波动超过 10% 的情况每年都有多次；2020-03-12、2021-05-19、2024-08-05、2025-10-10 这类日子单日 15% 到 40%。按正态分布算风险会死。
-- **波动率聚集**：大波动之后跟着大波动。波动率本身比方向可预测得多。
-- **高相关**：山寨币对 BTC 的 beta 通常在 1.2 到 2 之间；BTC 和 ETH 的相关性在 0.8 以上。同时持有 BTC、ETH、SOL 的多头，本质上是一个放大的 BTC 多头，不是分散。
-- **正漂移但不对称**：长期看 BTC 有正收益，这让做空的期望值天然更差。做空要更谨慎、更小。
-- **宏观驱动**：2020 年之后，BTC 和美股流动性（美元指数、实际利率、纳指）的相关性显著。大的方向往往是宏观决定的。
-
-### 1.5 交易所风险
-
-你的保证金是交易所的负债。这是永续合约最被低估的风险。应对：只放交易需要的资金在交易所，利润定期提走；不要在一个交易所放超过你能承受全损的金额。在全仓模式下（见 4.2），账户里的每一分钱都是你所有仓位的抵押品。
+1. **Survive first:** ruin is irreversible; every rule serves this one.
+2. **Think in expected value:** a single trade's result means nothing; only the distribution does.
+3. **Risk is the only variable you control:** you control neither direction, size of move nor timing; only position size and the stop are in your hands.
+4. **Process over outcome:** a loss taken by the rules is a good trade; a profit taken against them is a bad trade. In the long run the two swap their endings.
 
 ---
 
-## 2. 理论内核：四个支柱
+## 1. The market structure of perpetual swaps
 
-### 2.1 期望值与分布
+Without understanding these mechanisms you will not know how your money disappeared.
 
-每笔交易的期望值：
+### 1.1 Funding
+
+A perpetual swap has no expiry; funding anchors its price near the spot index. When the contract trades above the index, longs pay shorts; otherwise shorts pay longs. The money moves between longs and shorts, not through the exchange.
+
+The settlement interval depends on the contract: BTC and ETH USDT swaps currently settle every 8 hours (00:00 / 08:00 / 16:00 UTC), some contracts every 4 hours. When funding hits its cap or floor, OKX temporarily shortens that contract's interval (8h → 4h → 2h → 1h) and restores it once the premium falls back. So every threshold written as "/8h" in this document means the value **normalised to 8 hours**: normalised value = rate of one settlement × (8 ÷ that settlement's interval in hours); the interval can be inferred from the spacing of `fundingTime` in `funding-rate-history`. When filtering, look at OKX's live "predicted funding rate", not only the settled values (which lag by up to a day).
+
+Orders of magnitude (normalised to 8h):
+
+- 0.01% is the baseline (about 11% a year).
+- 0.05% ≈ 55% a year: already a very crowded long side.
+- Above 0.1% ≈ 110% a year: extreme.
+
+Funding matters to a low-frequency trader in two ways: **cost** (held for weeks, continuous payments eat most of the profit) and **signal** (extreme funding means one side is overcrowded, and a liquidation cascade can start from that side at any moment).
+
+### 1.2 Mark price and liquidation
+
+Liquidation uses the mark price (the index plus a smoothed funding basis), not the last trade. This protects you from being liquidated by a wick, and it also means the price you see in the book is not your line of life and death.
+
+Liquidation is **forced trading**: when a position is liquidated, the system sells or buys at market, moving the price and triggering the next batch of liquidations. That is the "cascade". The more crowded the leveraged side (see OI and funding), the more violent the cascade. One of the opportunities for a low-frequency trader is to absorb the flow after a cascade ends.
+
+### 1.3 Open interest (OI), basis, long/short ratio
+
+- **OI rising + price rising:** new longs entering; the trend has fuel but is also building fragility.
+- **OI falling + price crashing:** deleveraging; liquidations are happening. When OI stops falling, the selling pressure usually ends too.
+- **Basis** (quarterly contract − spot): 10% to over 30% a year in bull markets; the thermometer of institutional funding arbitrage.
+
+### 1.4 Statistical features of crypto markets
+
+- **Fat tails:** BTC moves more than 10% in a day several times every year; days like 2020-03-12, 2021-05-19, 2024-08-05 and 2025-10-10 move 15% to 40%. Measuring risk with a normal distribution will kill you.
+- **Volatility clustering:** big moves follow big moves. Volatility itself is far more predictable than direction.
+- **High correlation:** altcoins usually have a beta of 1.2 to 2 to BTC; BTC and ETH correlate above 0.8. Holding BTC, ETH and SOL longs together is essentially an amplified BTC long, not diversification.
+- **Positive but asymmetric drift:** BTC has had positive long-run returns, which makes the expected value of shorting naturally worse. Shorts must be more careful and smaller.
+- **Macro driven:** since 2020 BTC has correlated markedly with US equity liquidity (the dollar index, real rates, the Nasdaq). The big direction is often set by macro.
+
+### 1.5 Exchange risk
+
+Your margin is a liability of the exchange. This is the most underestimated risk of perpetual swaps. The response: keep only the capital trading needs on the exchange and withdraw profits regularly; never keep more on one exchange than you can afford to lose entirely. In cross margin (see 4.2), every unit in the account is collateral for all your positions.
+
+---
+
+## 2. The theoretical core: four pillars
+
+### 2.1 Expected value and distribution
+
+The expected value of each trade:
 
 ```
-E = p × 平均盈利 − (1 − p) × 平均亏损
+E = p × average win − (1 − p) × average loss
 ```
 
-趋势跟踪典型数字：胜率 35% 到 45%，盈亏比 2.5 到 4。也就是说你会连续亏很多次小钱，然后一两笔大赚。心理上这极其难受，这正是这个溢价存在的原因。
+Typical trend-following numbers: a win rate of 35% to 45% and a payoff ratio of 2.5 to 4. That is, you will lose small amounts many times in a row, then win big once or twice. Psychologically this is extremely hard, which is exactly why the premium exists.
 
-关键认知：**胜率是最不重要的指标**。盈亏比和你在趋势里能拿多久才重要。追求高胜率的系统（小赚多次、偶尔巨亏）是散户的坟墓。
+Key insight: **the win rate is the least important metric**. The payoff ratio and how long you can stay in a trend are what matter. Systems built for a high win rate (many small wins, an occasional huge loss) are the graveyard of retail traders.
 
-### 2.2 破产风险与仓位
+### 2.2 Risk of ruin and position size
 
-仓位决定你能否活到优势兑现的那一天。
+Position size decides whether you live to see your edge pay out.
 
-**单笔风险**：每笔交易计划最多亏权益的 0.5% 到 1%。新手用 0.5%。这个数字记作 1R。
+**Risk per trade:** each trade plans to lose at most 0.5% to 1% of equity. Beginners use 0.5%. This amount is written 1R.
 
-**止损距离决定仓位，不是反过来**：
+**The stop distance sets the position size, not the other way round:**
 
 ```
-合约名义 = (权益 × 单笔风险%) ÷ 止损距离%
+contract notional = (equity × risk per trade %) ÷ stop distance %
 ```
 
-例如权益 10 万 USDT，单笔风险 0.75%，止损距离 7.5%（2.5 倍 ATR）：名义 = 750 ÷ 0.075 = 10,000 USDT，即 10% 的权益。这就是正确的低频仓位大小，和交易所给你 100 倍杠杆没有任何关系。
+For example, with 100,000 USDT of equity, 0.75% risk per trade and a 7.5% stop distance (2.5 × ATR): notional = 750 ÷ 0.075 = 10,000 USDT, or 10% of equity. That is the right size for a low-frequency position, and it has nothing to do with the exchange offering you 100x leverage.
 
-实测（审计回测，BTC 和 ETH，2020 到 2026）：止损距离平均是 11.3% 而不是例子里的 7.5%，10% 的名义上限只在 19% 的进场上起作用；扣除各项减仓之后每笔实际风险平均是权益的 0.46%，组合的平均敞口只有权益的 5% 到 6%。也就是说，这套仓位规则下绝大部分资金是闲置的，这是设计出来的结果，不是执行出了问题。
+Measured (audit backtest, BTC and ETH, 2020 to 2026): the average stop distance was 11.3%, not the example's 7.5%, and the 10% notional cap bound on only 19% of entries; after all reductions the actual risk per trade averaged 0.46% of equity, and the portfolio's average exposure was only 5% to 6% of equity. In other words, under these sizing rules most of the capital sits idle; that is the design, not an execution failure.
 
-**名义上限（必须）**：公式结果再取 min(公式名义, 权益 × 10%)；等价地，止损距离按 max(2.5 × ATR, 7.5%) 计算。当 ATR 很小时（BTC 低波动期 ATR(20) 常只有价格的 1.5% 到 2%，公式会给出 15% 到 20% 的名义），宁可让实际单笔风险低于 0.75%，也不让单个单位的名义超过权益的 10%。波动率压缩期的仓位膨胀是趋势系统最常见的隐性杠杆：压缩期恰恰是突破最可信、仓位最大的时候，之后波动率一回归，亏损按最大的仓位放大。
+**Notional cap (mandatory):** take min(formula notional, equity × 10%); equivalently, compute the stop distance as max(2.5 × ATR, 7.5%). When ATR is very small (in quiet BTC periods ATR(20) is often only 1.5% to 2% of the price, and the formula gives 15% to 20% notional), accept an actual risk below 0.75% rather than let one unit's notional exceed 10% of equity. Position inflation during volatility compression is the most common hidden leverage of trend systems: compression is exactly when breakouts are most credible and positions largest, and once volatility returns, losses are amplified at the largest size.
 
-**1R 是预期，不是上限**：0.75% 是止损正常成交时的亏损。极端行情（跳空、流动性真空、强平瀑布）下单笔实际亏损可达 2R 到 4R，三个同向仓位同一天可以亏掉 5% 到 10% 权益。因此：(1) 任何仓位都必须有交易所侧的常驻止损单（见 4.2）；(2) 前三个月单笔风险用 0.5%，最多同时 2 个仓位；(3) 4.1 的日亏熔断线按“所有仓位同时亏 2R”校核，不按 1R。
+**1R is an expectation, not a ceiling:** 0.75% is the loss when the stop fills normally. In extreme markets (gaps, liquidity vacuums, liquidation cascades) a single trade can lose 2R to 4R, and three positions on the same side can lose 5% to 10% of equity in a day. Therefore: (1) every position must have a resting stop order on the exchange (see 4.2); (2) for the first three months use 0.5% risk per trade and at most 2 positions at once; (3) the daily loss breaker of 4.1 is checked against "every position losing 2R at once", not 1R.
 
-**张数是离散的**：BTC-USDT-SWAP 一张 = 0.01 BTC，ETH-USDT-SWAP 一张 = 0.1 ETH，最小下单量 minSz 和步长 lotSz 以交易所返回的合约参数为准。下单前先算**最小下单量**在 2.5 ATR 止损下的亏损额；若已超过单笔风险预算，就不交易该标的。张数永远向下取整。`/api/signals` 会替你算这一步。
+**Contracts are discrete:** one BTC-USDT-SWAP contract = 0.01 BTC, one ETH-USDT-SWAP contract = 0.1 ETH; the minimum size `minSz` and the step `lotSz` are whatever the exchange's instrument data says. Before ordering, compute the loss of **the minimum order size** at a 2.5 ATR stop; if it already exceeds the risk budget per trade, do not trade that instrument. Always round contracts down. `/api/signals` does this step for you.
 
-**波动率目标**：让每个仓位对组合的波动贡献相等。BTC 年化波动 50% 时，10% 名义仓位贡献约 5% 的年化波动。目标组合波动 10% 到 15% 是新手合理的上限。
+**Volatility targeting:** make each position contribute equally to the portfolio's volatility. With BTC at 50% annual volatility, a 10% notional position contributes about 5% annual volatility. A portfolio volatility target of 10% to 15% is a sensible ceiling for a beginner.
 
-**Kelly 公式**只用来理解上限，不用来定仓位。对“亏时亏掉 1 份、赢时赢 b 份”的赌局，最优风险比例 f = p − (1−p)/b（p 是胜率，b 是盈亏比）。胜率 40%、盈亏比 3 时 f = 0.4 − 0.6/3 = 0.2，意思是每笔止损时亏掉 20% 的权益；注意 f 是“止损时损失的权益比例”，不是名义仓位，按 7.5% 的止损距离换算，名义要开到权益的 2.7 倍。三点必须记住：
+**The Kelly formula** is used only to understand the ceiling, never to size positions. For a bet that "loses 1 unit when it loses and wins b units when it wins", the optimal risk fraction is f = p − (1−p)/b (p the win rate, b the payoff ratio). At a 40% win rate and a payoff of 3, f = 0.4 − 0.6/3 = 0.2, meaning each stop-out loses 20% of equity; note that f is "the share of equity lost at the stop", not the notional: at a 7.5% stop distance the notional would be 2.7 times equity. Three things to remember:
 
-1. 1/4 Kelly 仍然是每笔亏 5%，1/2 Kelly 是 10%。本框架的 0.5% 到 1% 只有 Kelly 的 1/40 到 1/20。这不是胆小：p 和 b 你只能粗略估计（p 从 40% 变成 35%，f 就从 0.2 掉到 0.13）；收益不是二元分布，跳空让你亏 2R 到 4R；BTC 和 ETH 高度相关，所有同向仓位共用同一个预算；满 Kelly 甚至 1/2 Kelly 的回撤（50% 以上很常见）会让任何手动交易者放弃系统。
-2. Kelly 的用处是告诉你 0.75% 离破产线有多远，不是用来反推“还可以加到多少”。
-3. 任何高于 1% 的单笔风险，都需要至少 100 笔实盘记录（而不是回测）的支持，并且仍受下面的组合热度上限约束。
+1. Quarter Kelly is still a 5% loss per trade, half Kelly 10%. This framework's 0.5% to 1% is only 1/40 to 1/20 of Kelly. That is not timidity: you can only roughly estimate p and b (if p falls from 40% to 35%, f drops from 0.2 to 0.13); returns are not binary, and gaps make you lose 2R to 4R; BTC and ETH are highly correlated, so all same-side positions share one budget; and the drawdowns of full or even half Kelly (over 50% is common) would make any manual trader abandon the system.
+2. Kelly's use is to tell you how far 0.75% is from ruin, not to work backwards to "how much more I could add".
+3. Any risk per trade above 1% needs the support of at least 100 live trades (not backtests), and is still bound by the portfolio heat cap below.
 
-**组合热度**：所有未平仓位按**当前止损价**（已跟踪上移后的）计算的风险之和不超过权益的 2.5%。高相关的仓位（BTC 和 ETH 同向）每个的风险乘 1.5 后再相加。
+**Portfolio heat:** the sum of the risk of all open positions, measured at their **current stop prices** (after trailing), may not exceed 2.5% of equity. Highly correlated positions (BTC and ETH on the same side) each count their risk × 1.5 before summing.
 
-### 2.3 市场状态 (regime)
+### 2.3 Market regime
 
-同一套规则在趋势市和震荡市里表现完全相反。你必须先判断市场状态，再决定用哪个模块、用多大仓位。
+The same rules behave in completely opposite ways in trending and ranging markets. You must judge the regime first, then decide which module to use and at what size.
 
-用三个客观指标，每天收盘后更新：
+Three objective indicators, updated after each daily close:
 
-- **趋势强度**：价格相对 100 日均线的位置和距离；20 日效率比（净位移 ÷ 总路程）。注意：纯随机游走的 20 日效率比均值约 0.22（≈ 1/√20），不是 0。只有明显高于 0.22 才算趋势，明显低于它才算震荡；把阈值放在噪声均值两侧等于用噪声给市场贴标签。
-- **波动率状态**：20 日已实现波动 ÷ 100 日已实现波动。仓位公式已经按 ATR 自动缩小名义，所以高波动时**默认不再额外减半**；是否在 > 1.5 时再打折，作为回测变量决定。小于 0.7 是压缩状态，突破往往更可信；压缩期的效率比天然偏低，不要用“震荡”把压缩后的第一根突破过滤掉。
-- **拥挤度**：资金费的 3 日均值（折算到 8h）和 OI 的 10 日变化。
+- **Trend strength:** the price's position and distance relative to its 100-day average; the 20-day efficiency ratio (net move ÷ total path). Note: a pure random walk has a 20-day efficiency ratio averaging about 0.22 (≈ 1/√20), not 0. Only clearly above 0.22 counts as a trend, and only clearly below it as a range; thresholds placed on either side of the noise mean label the market with noise.
+- **Volatility state:** 20-day realised volatility ÷ 100-day realised volatility. The sizing formula already shrinks the notional with ATR, so high volatility **no longer halves the size by default**; whether to discount further above 1.5 is a backtest variable. Below 0.7 is compression, where breakouts are often more credible; efficiency ratios are naturally low during compression, so do not filter out the first breakout after compression as "ranging".
+- **Crowding:** the 3-day average of funding (normalised to 8h) and the 10-day change in OI.
 
-状态划分：
+Regimes:
 
-| 状态 | 特征 | 行动 |
+| Regime | Features | Action |
 | --- | --- | --- |
-| 趋势 | 效率比 > 0.35，价格在 100 日均线一侧且距离 > 1 ATR | 趋势模块正常仓位 |
-| 中性 | 效率比 0.15 到 0.35 | 趋势模块正常开仓（55 日突破本身就是趋势确认） |
-| 震荡 | 效率比 < 0.15 且价格在 100 日均线 ±1 ATR 之内 | **默认不过滤**（见下）；打开过滤后才是“不开新仓，只持有已有仓位” |
-| 危机 | 20 日波动 > 2 倍 100 日波动，或单日涨跌幅 > 3 倍日波动**且该根日线内 OI 下降超过 10%** | 新开仓减半；不接刀（见 3.3） |
+| Trend | Efficiency ratio > 0.35, price on one side of the 100-day average by more than 1 ATR | Trend module at normal size |
+| Neutral | Efficiency ratio 0.15 to 0.35 | Trend module opens normally (the 55-day breakout is itself the trend confirmation) |
+| Range | Efficiency ratio < 0.15 and price within ±1 ATR of the 100-day average | **Not filtered by default** (see below); only with the filter on: "no new positions, hold existing ones" |
+| Crisis | 20-day volatility > 2 × 100-day volatility, or a daily move > 3 × the daily volatility **with OI falling more than 10% within that daily bar** | New positions halved; no knife catching (see 3.3) |
 
-震荡过滤在证据审查后改为**默认关闭**（代码里 `useRangeFilter = false`）：在慢速趋势过滤之上再叠加“震荡不开仓”没有发表的证据支持，而每多一个过滤器，就少一批交易样本、多一个过拟合的自由度。只有回测证明打开后期望值和回撤都更好，才打开。危机状态的减半有证据（只在波动分布的极端尾部调整敞口），保留。
+After the evidence review the range filter was **turned off by default** (`useRangeFilter = false` in the code): stacking "no entries in a range" on top of a slow trend filter has no published evidence behind it, and every extra filter removes a batch of trades and adds a degree of freedom for overfitting. Turn it on only if a backtest shows that both expected value and drawdown improve. Halving in the crisis regime has evidence (adjusting exposure only in the extreme tail of the volatility distribution) and is kept.
 
-危机状态里的“单日涨跌幅 > 3 倍日波动”只是**冲击日**，还不是危机日：必须同时满足该根日线内 OI 下降超过 10%（代码里 `crisisOiDrop = 0.1`），即确实发生了被迫去杠杆，才减半。OI 变化按该切点自己的日线计，而不是按 UTC 自然日：00:00 切点是当日 0 点到次日 0 点，12:00 切点是当日 12 点到次日 12 点（以币计，见 3.3）。价格方向不参与判断。OI 变化取不到时按危机处理（数据缺失时取较小的仓位）。SIGNALS 面板展开行会逐条列出持有窗口内的每个冲击日：几根收盘之前、涨跌幅、OI 变化和结论。
+In the crisis regime, "a daily move > 3 × the daily volatility" alone is only a **shock day**, not yet a crisis day: OI must also fall by more than 10% within that daily bar (`crisisOiDrop = 0.1` in the code), meaning forced deleveraging really happened, before the size is halved. The OI change is measured on that cut's own daily bar, not the UTC calendar day: the 00:00 cut runs from 00:00 to 00:00 the next day, the 12:00 cut from 12:00 to 12:00 the next day (in coin terms, see 3.3). The direction of the price plays no part. When the OI change is unavailable the day counts as a crisis (missing data takes the smaller size). The expanded row of the SIGNALS panel lists every shock day in the holding window: how many closes ago, the move, the OI change and the verdict.
 
-### 2.4 过程
+### 2.4 Process
 
-- 交易决策只在**日线收盘后**做，每天两个切点：UTC 0 点（和你的风控日界一致）和 UTC 12 点。每个切点各有自己的日线（0 点到 0 点、12 点到 12 点），各自在收盘后判断一次（理由见 3.1）。两次收盘之间不看盘，不改主意。如果把 `SIGNAL_PHASES` 设成只算一个切点（3.1），每天就只有一次收盘、一次流程，每个信号下整个单位；下文凡是写“两个切点”“半个单位”的地方都按这个读。
-- 每笔交易进场前填一张检查表（见第 6 节），进场后只允许按规则移动止损，不允许加仓亏损头寸、不允许撤销止损（唯一的例外：某一笔已经按规则平掉或减掉之后，属于它的那张止损单必须撤掉或同步减量，见 4.2）。
-- 每周日复盘：按规则做的和没按规则做的分开统计。违规的交易单独记账，无论盈亏。
-- 每个季度评估系统本身（第 5 节），不在季度内改参数。
-
----
-
-## 3. 策略模块
-
-两个模块，风险预算分配：趋势 80%，资金费成本管理 20%。先只做模块 A，稳定三个月后再加 B。原来的模块 C（强平瀑布反转）在证据审查后撤销，见 3.3。
-
-### 3.1 模块 A：趋势跟踪（核心）
-
-赚的是：趋势持续的行为性低效，加上承担长期横盘小亏的风险溢价。这是加密资产上证据最多、争议最少的策略：传统资产上有百年证据，加密资产上有约 10 年证据（2017 到 2021 样本内表现明显好于 2022 之后）。
-
-**标的**：BTC-USDT-SWAP、ETH-USDT-SWAP。半年后可以加一个高流动性山寨（SOL），但按 BTC 的 1.5 倍波动计算仓位。
-
-**数据**：日线，两个切点：UTC 00:00 收盘的日线（OKX 的 `1Dutc`），和 UTC 12:00 收盘的日线（由两根 `12Hutc` 拼成，12 点到次日 12 点）。只用已收盘的日线。
-
-**两个切点各半个单位**：同一套规则在两个切点上各算一次，每个切点是一笔独立的半仓（lot）：一半的单笔风险、一半的名义上限，按自己那根日线的收盘和 ATR 算自己的止损，按自己那套日线的 20 日通道出场。同一标的的两笔合起来才是一个单位，在 3.4 的仓位数里算一个仓位。某个切点没有信号，就只持有另一个切点的半个单位，不要用一个切点的信号补满整个单位。Pegasus 不记录哪一笔属于哪个切点，交易日志里必须写明（进场切点、张数、止损单号），出场时只平掉对应那一笔的张数，并在同一次流程里在 Stops 标签页撤掉这一笔的止损单：另一笔还在时仓位并没有消失，这张止损单不会自己失效，留着就会在之后触发时平掉另一笔的张数（见 4.2）。
-
-> 证据（样本内回测，不是预期）：仓库里的回测工具按同一个时钟核算，2020-04 到 2026-10、BTC 和 ETH：只用 00:00 切点（下整个单位）年化 3.7%、夏普 0.64、最大回撤 7.0%；只用 12:00 切点年化 5.7%、夏普 0.76、最大回撤 9.6%；两个切点各半个单位年化 4.65%、夏普 0.69、最大回撤 8.5%。也就是说，**分成两个切点并不提高夏普，合起来的结果就是两个切点的平均**，因为两笔仓位绝大部分时间是重合的。它的作用只有一个：不把结果押在“恰好选了哪个切点”的运气上（这段历史里两个切点的年化相差 2 个百分点；审计用 4 小时线试过一天里的六个切点，年化在 5.3% 到 11.0% 之间）。代价是每天两次流程、每个标的两张止损单。只想每天看一次，就把 `.env` 里的 `SIGNAL_PHASES` 设成 `0`（或 `12`）：这时每个信号下整个单位，期望收益不变。审计阶段曾经报告过“两个切点夏普 0.98，只用 00:00 是 0.70”，那个数字是把错开 12 小时的两条日收益序列直接取平均得到的，人为压低了波动，已经作废。
-
-**进场**：
-
-- 多头：收盘价创 55 日新高，且价格在 100 日均线之上。
-- 空头：收盘价创 55 日新低，且价格在 100 日均线之下。空头仓位减半（正漂移的代价）。**空头进场默认关闭**（代码里 `allowShort = false`）：2020 到 2026 年的审计回测里空头没有可测量的优势：BTC 和 ETH 上 23 笔平均 +0.10R（t = 0.4）；42 个永续合约里的山寨币空头，55/20 速度下 602 笔平均 −0.01R，20/10 速度下 1,180 笔平均 −0.04R。关闭后面板不再给出空头进场信号和空头仓位，空头出场条件照常计算（用于已有的空头仓位）。要重新打开，把 `packages/shared/src/signals.ts` 里 `DEFAULT_TREND_PARAMS` 的 `allowShort` 改为 `true`，并且先有回测支持。
-- 资金费闸门：开多时，3 日内全部结算记录折算到 8h 后的平均值低于 0.1%（约 110% 年化）；开空时高于 −0.05%。不要直接对原始记录求平均，触顶期间记录会变成每小时一条，原始均值会严重低估拥挤程度。注意这是**极端值闸门**，不是方向信号：永续溢价一半以上由过去几个月的收益解释，强趋势里资金费本来就高，按更紧的阈值过滤会系统性错过最好的突破。资金费的日常用途是持仓成本（3.2）。
-- 状态过滤：默认只有危机状态减半（3 倍日波动且 OI 下降超过 10% 的日子，见 3.3），震荡过滤关闭（2.3）。
-
-**初始止损**：进场价 ∓ 2.5 × ATR(20)。ATR 用 20 日平均真实波幅。止损单必须挂在交易所（4.2）。
-
-**仓位**：一个单位的单笔风险 0.75% 权益（前三个月 0.5%）。单位名义 = 权益 × 0.75% ÷ (2.5 × ATR ÷ 进场价)，再取与权益 10% 的较小者。每个切点下其中一半：风险 0.375%（前三个月 0.25%），名义上限 5%；SIGNALS 面板每一行给出的已经是该切点这一笔的张数。ATR 低于价格 2% 时公式会给出超过 10% 的名义，这时接受上限、让实际风险低于 0.75%，不要去调大 `.env`。
-
-**出场**（先到先出）：
-
-- 20 日通道跟踪止损，这是跟踪出场的规则（不再有“收盘跌破才出场”的另一个版本），回测默认也按它：每次收盘后把这一笔止损单的触发价移到 20 日最低价（多头；空头是 20 日最高价），只向有利方向移动，标记价盘中触及就由交易所平仓（4.2）。如果收盘价已经跌破通道而止损单还没有触发（例如止损还没来得及上移），下一根开盘市价离场。这是跟踪止盈，趋势里让利润跑。回测里“盘中触及就出场”和“只在收盘跌破才出场”（`--exit close`）的年化接近（4.65% 对 5.14%），最大回撤是 8.5% 对 14.5%。
-- 触及初始止损。
-- 折算资金费连续 3 天超过 0.15% 且在你付费的一边：减半仓位（成本已经高到吃掉趋势利润的一半以上）。
-
-**加仓**（半年后再启用）：价格朝有利方向每走 1 × ATR 加一个单元，最多 3 个单元；第 2、3 单元按首单元一半的名义；每次加仓后把整体止损上移到最新单元进场价 ∓ 2.5 ATR。满 3 单元时整体止损风险约等于 1 个初始 R，名义约为首单元的 2 倍（典型 20%，最高 30% 权益）。两个品种同向满单元时以总敞口 50% 为硬上限，先到者先占。加仓单和新开仓一样必须过组合热度检查。
-
-**实测**（`pnpm backtest` 的默认配置，BTC 和 ETH，2020-04-11 到 2026-10-04；全部是样本内，并且由 2020 年进场的那一轮牛市主导）：
-
-- 76 笔已平仓交易，胜率 50%，平均 +1.80R（t = 2.3），合计 +136.9R；最大的两笔占 +79.4R，其余 74 笔合计 +57.5R；没有一笔亏损超过 1.5R。
-- 按进场年份：2020 年 +108.5R（14 笔），2021 年 +1.2R，2022 年 −5.9R，2023 年 +10.4R，2024 年 +14.7R，2025 年 +7.3R，2026 年（到 10 月）+0.7R。
-- 组合：年化 4.65%，波动 6.9%，夏普 0.69，最大回撤 8.5%，平均敞口是权益的 5.5%（最高 37%）。6.5 年付出的资金费合计相当于初始权益的 13.6%；不扣资金费是年化 6.2%、夏普 0.95。
-- 对照基准“同等平均敞口的现货买入持有，其余放现金”：年化 3.5%，夏普 0.95，最大回撤 7.0%。对 BTC、ETH 等权篮子回归：beta 0.055，alpha 每年 +1.2%（t = 0.54），**统计上不显著**。多头改用现货持有（4.2）是年化 6.4%、夏普 0.94、alpha 每年 +2.9%（t = 1.3），仍然没有达到显著。
-- 改规则之前的写法（只在 00:00 切点、空头半仓、危机规则不看 OI，不设组合层限额）在同一个回测工具里是年化 3.65%、夏普 0.65、最大回撤 7.6%。
-- 结论：这套系统目前是一种带保护的低剂量趋势敞口，还不是被证明的 alpha；这些数字和下面的先验是一致的。
-
-**先验**（文献和经验，不是承诺）：
-
-- 胜率 35% 到 45%，盈亏比 2.5 到 4，是趋势跟踪的典型形态，不是承诺。
-- 参考量级：跨资产趋势跟踪长期夏普约 0.5 到 1；只做 BTC、ETH 两个高相关品种（相当于约 1.2 个独立市场），诚实的先验是 0.3 到 0.8。2017 到 2021 明显更好，2022 之后明显更差。
-- 网上看到的“夏普 1、回撤 20%”之类数字对应的是满配置（金字塔、单品种 30%、总敞口 50%、组合波动 15% 到 20%）。你前半年的配置是单笔风险 0.5% 到 0.75%、不加仓，一年大约 8 到 16 笔信号，期望值 0.3 到 0.6R，年化收益大约只有 2% 到 7%。这是故意的：前一年的目标是验证流程，不是赚钱。
-- 回撤一律用 R 计，不用百分比：连续 8 到 12 次止损 = 6 到 9R 是正常现象。按 0.5% 单笔风险，最大回撤先验约 15% 到 25%；按 0.75% 约 20% 到 35%。
-- 震荡时期（比如 2019 下半年、2023 年 4 到 10 月、2024 年 3 到 10 月）会持续小亏半年以上。这是正常的，不是系统坏了。
-
-### 3.2 模块 B：资金费倾斜（卫星）
-
-赚的是：拥挤一侧付给另一侧的现金流，以及拥挤导致的强平不对称。
-
-这不是独立开仓的理由，而是对模块 A 的两个修饰：
-
-1. **成本感知**：持仓期间累计资金费超过该笔交易初始风险的 50% 时，强制评估是否平仓。例如初始风险 750 USDT，累计付了 375 USDT 资金费，这笔交易的期望值已经被显著侵蚀。
-2. **拥挤度减仓**：当折算资金费 3 日均值的绝对值超过 0.08% 且 OI 的 10 日增幅超过 20%，对拥挤方向的新信号仓位 × 0.75。这是尾部风险管理（高 carry 预示崩盘和强平风险上升），不是反向做单的理由；原来“相反方向加仓 1.25 倍”的规则没有证据支持，已删除。
-
-真正的资金费套利（现货多 + 永续空，无方向敞口，赚资金费）需要现货账户和跨账户资金管理，是另一个系统，这里不展开。它在牛市里年化 15% 到 40%，是机构最喜欢的生意，也说明了为什么牛市里永续多头的成本那么高。
-
-### 3.3 强平瀑布：不接刀
-
-原版有一个“瀑布次日反向进场”的模块。证据审查后撤销：K33 对年度前 5% 强平日的统计显示，之后 30 天 BTC 平均 +0.78%、中位数 −1.1%，而无条件均值是 +5.9%；只有约四分之一的瀑布是局部底。订单流研究也只在 15 分钟视界上看到约 1.3 个基点的反转，对日线决策没有意义。
-
-规则改为：
-
-- 单日涨跌幅超过 3 倍日波动（以该日之前 20 日的日波动为准）**且**当日 OI 下降超过 10% 的日子记为危机日，从该日收盘起连同其后共 5 根日线收盘内新开仓减半（`crisisHoldBars = 5`，取“5 到 10 个交易日”的下限，具体天数由回测决定；K33 的数据是之后 30 天收益偏弱）。两个条件缺一不可，价格方向不参与判断：只满足前一个的日子是冲击日，不减仓。
-- OI 变化按该切点的日线计（00:00 切点是当日 0 点到次日 0 点，12:00 切点是当日 12 点到次日 12 点，以币计），取自 OKX 的 OI 历史；取不到时该冲击日按危机日处理，面板的理由里会写明“OI change unavailable, counted as crisis”。
-- 为什么必须有 OI 条件：这条规则最初实现时漏掉了它，6.5 年的回测显示只看“3 倍日波动”会把 37% 到 46% 的突破进场标成危机，因为突破当天往往自己就是那根 3 倍波动的 K 线，而且大约一半的 3 倍波动日是上涨日；被减半的恰恰是贡献大部分利润的那些交易。
-- 瀑布日不平掉顺势仓位（止损和 20 日通道照常），也不开反向仓位。
-- 把它当作波动率事件记录在日志里，用于事后检验“危机状态减半”这条规则。
-
-### 3.4 组合层规则
-
-- 最多同时 3 个仓位（前三个月 2 个）。
-- 组合热度上限 2.5% 权益，按当前止损价计算，高相关仓位乘 1.5。两个品种都满 3 单元时热度会超限，所以 BTC 和 ETH 不能同时满单元。
-- 总名义敞口上限 50% 权益（即最高 0.5 倍杠杆）。这个数字半年后可以提到 100%，一年后视记录提到 150%。永远不要超过 3 倍。
-- 单品种持仓的市值超过单品种上限（本框架为 30% 权益）时，在下一次每日流程中把它减回上限。上限只在下单时检查，而盈利的仓位会随价格变大：审计回测里按 10% 权益建仓的一个单元曾涨到权益的 38%（不做危机减半的话是 61%）。Pegasus 只提示、不代为下单、也不因此拦截任何操作：持仓表会标出该行并给出应减的金额和张数（按 `lotSz` 向下取整），风控面板显示一行提示；平仓单照常允许。减仓后把对应止损单撤掉、按剩余张数重新挂一张（4.2）。回测结果：默认配置下这条规则在 2020 到 2026 年一次也没有触发（两个切点各半个单位，2024 年以前取不到 OI 的冲击日按危机减半，总持仓最高只到权益的 37%）；把那些取不到 OI 的冲击日当作“没有去杠杆”重跑（`pnpm backtest --oi calm`），总敞口最高到 50%，减仓触发 2 次。它是一条只在极端情形下起作用的保险，不影响平时的结果。
-- 每日收盘流程中，把当日各次结算实际收付的资金费记入该笔交易的账；每周日汇总与预期对比。
+- Trading decisions are made only **after a daily close**, at two cuts a day: 00:00 UTC (matching your risk-day boundary) and 12:00 UTC. Each cut has its own daily bars (00:00 to 00:00, 12:00 to 12:00) and is judged once after its close (reasons in 3.1). Between closes you do not watch the market and do not change your mind. If `SIGNAL_PHASES` is set to a single cut (3.1), there is one close and one routine a day, and each signal takes a whole unit; read every mention of "two cuts" and "half a unit" below accordingly.
+- Before each entry, fill in a checklist (section 6). After entry the stop may only be moved by the rules; adding to a losing position and removing a stop are not allowed (the only exception: once a lot has been closed or reduced by the rules, the stop order belonging to it must be cancelled or reduced to match, see 4.2).
+- Every Sunday, review: count trades made by the rules and trades that broke them separately. Rule-breaking trades are kept in a separate account, win or lose.
+- Each quarter, evaluate the system itself (section 5); do not change parameters within a quarter.
 
 ---
 
-## 4. 在 Pegasus 上执行
+## 3. Strategy modules
 
-### 4.1 风控参数
+Two modules, with the risk budget split: trend 80%, funding cost management 20%. Run module A alone first; add B after three stable months. The original module C (liquidation-cascade reversal) was withdrawn after the evidence review, see 3.3.
 
-把 `.env` 里的风控设成与本框架一致（以 10 万 USDT 权益为例，按比例换算，权益变化后每月调一次）：
+### 3.1 Module A: trend following (core)
 
-| 参数 | 值 | 含义 |
+What it earns: the behavioural inefficiency of trend persistence, plus the risk premium for bearing long flat periods of small losses. On crypto assets this is the strategy with the most evidence and the least controversy: a century of evidence on traditional assets and about ten years on crypto (in-sample results for 2017 to 2021 are clearly better than after 2022).
+
+**Instruments:** BTC-USDT-SWAP, ETH-USDT-SWAP. After six months one liquid altcoin (SOL) may be added, sized at 1.5 times BTC's volatility.
+
+**Data:** daily bars at two cuts: bars closing at 00:00 UTC (OKX's `1Dutc`) and bars closing at 12:00 UTC (built from two `12Hutc` bars, 12:00 to 12:00 the next day). Only closed daily bars are used.
+
+**Half a unit at each cut:** the same rules are computed once at each cut, and each cut is an independent half position (lot): half the risk per trade, half the notional cap, its own stop from its own bar's close and ATR, and its own exit on its own set of bars' 20-day channel. The two lots on one instrument together make one unit and count as one position in 3.4's position count. When one cut has no signal, hold only the other cut's half unit; do not use one cut's signal to fill the whole unit. Pegasus does not record which lot belongs to which cut; the trade log must say it (entry cut, contracts, stop order id). On exit, close only that lot's contracts, and in the same routine cancel that lot's stop order in the Stops tab: while the other lot is still open the position has not disappeared, so this stop order does not lapse by itself, and if left in place it would later trigger and close the other lot's contracts (see 4.2).
+
+> Evidence (in-sample backtest, not an expectation): the backtester in this repository, on the same clock, 2020-04 to 2026-10, BTC and ETH: the 00:00 cut alone (whole units) 3.7% a year, Sharpe 0.64, maximum drawdown 7.0%; the 12:00 cut alone 5.7% a year, Sharpe 0.76, maximum drawdown 9.6%; half a unit at each cut 4.65% a year, Sharpe 0.69, maximum drawdown 8.5%. In other words, **splitting into two cuts does not raise the Sharpe ratio; the combined result is the average of the two cuts**, because the two lots overlap most of the time. Its one purpose is not to stake the result on the luck of "which cut happened to be chosen" (over this history the two cuts' annual returns differ by 2 percentage points; the audit tried six cuts of the day on 4-hour bars, with annual returns between 5.3% and 11.0%). The cost is two routines a day and two stop orders per instrument. To look only once a day, set `SIGNAL_PHASES` in `.env` to `0` (or `12`): each signal then takes a whole unit, with the same expected return. The audit once reported "two cuts Sharpe 0.98, 00:00 alone 0.70"; that figure came from directly averaging two daily return series offset by 12 hours, which artificially lowered the volatility, and it is void.
+
+**Entry:**
+
+- Long: the close makes a new 55-day high, and the price is above its 100-day average.
+- Short: the close makes a new 55-day low, and the price is below its 100-day average. Shorts are half size (the price of the positive drift). **Short entries are off by default** (`allowShort = false` in the code): in the 2020 to 2026 audit backtests shorts showed no measurable edge: 23 trades on BTC and ETH averaging +0.10R (t = 0.4); altcoin shorts across 42 perpetual swaps averaged −0.01R over 602 trades at the 55/20 speed and −0.04R over 1,180 trades at 20/10. While off, the panel shows no short entry signals or short sizes; short exit conditions are still computed (for existing short positions). To turn shorts back on, set `allowShort` in `DEFAULT_TREND_PARAMS` of `packages/shared/src/signals.ts` to `true`, and only with a backtest behind it.
+- Funding gate: for a long, the average over 3 days of all settlement records, each normalised to 8h, is below 0.1% (about 110% a year); for a short, above −0.05%. Do not average the raw records directly: while funding is at its cap the records come every hour, and the raw mean badly underestimates the crowding. Note that this is an **extreme-value gate**, not a direction signal: more than half of the perpetual premium is explained by the past few months' returns, funding is naturally high in strong trends, and a tighter threshold would systematically miss the best breakouts. Funding's everyday role is the holding cost (3.2).
+- Regime filter: by default only the crisis regime halves the size (days with a 3 × daily-volatility move and OI falling more than 10%, see 3.3); the range filter is off (2.3).
+
+**Initial stop:** entry price ∓ 2.5 × ATR(20). ATR is the 20-day average true range. The stop order must rest on the exchange (4.2).
+
+**Size:** one unit risks 0.75% of equity (0.5% for the first three months). Unit notional = equity × 0.75% ÷ (2.5 × ATR ÷ entry price), then the smaller of that and 10% of equity. Each cut takes half: 0.375% risk (0.25% for the first three months) with a 5% notional cap; each row of the SIGNALS panel already gives that cut's lot in contracts. When ATR is below 2% of the price the formula gives more than 10% notional; accept the cap and let the actual risk fall below 0.75%; do not raise the limits in `.env`.
+
+**Exit** (whichever comes first):
+
+- A 20-day channel trailing stop. This is the trailing exit rule (there is no longer a separate "exit only on a close below" version), and the backtest uses it by default: after each close, move this lot's stop order trigger to the 20-day low (longs; the 20-day high for shorts), only in the favourable direction; when the mark touches it intraday, the exchange closes the position (4.2). If the close is already below the channel but the stop has not triggered (for example, it had not yet been moved up), exit at market at the next open. This is a trailing take-profit that lets profits run in a trend. In the backtest, "exit when touched intraday" and "exit only on a close below" (`--exit close`) have similar annual returns (4.65% vs 5.14%), with maximum drawdowns of 8.5% vs 14.5%.
+- The initial stop is hit.
+- Normalised funding above 0.15% for 3 days in a row on the side you pay: halve the position (the cost is now high enough to eat more than half of the trend's profit).
+
+**Pyramiding** (enabled after six months): add one unit for every 1 × ATR the price moves in your favour, up to 3 units; units 2 and 3 at half the first unit's notional; after each add, move the whole position's stop up to the latest unit's entry price ∓ 2.5 ATR. With 3 units the whole position's stop risk is about one initial R and its notional about twice the first unit's (typically 20%, at most 30% of equity). With both instruments full on the same side, total exposure is hard-capped at 50%, first come first served. Adds, like new entries, must pass the portfolio heat check.
+
+**Measured** (`pnpm backtest` default configuration, BTC and ETH, 2020-04-11 to 2026-10-04; all in sample, and dominated by the bull run entered in 2020):
+
+- 76 closed trades, 50% win rate, average +1.80R (t = 2.3), total +136.9R; the two largest contribute +79.4R, the other 74 together +57.5R; no trade lost more than 1.5R.
+- By entry year: 2020 +108.5R (14 trades), 2021 +1.2R, 2022 −5.9R, 2023 +10.4R, 2024 +14.7R, 2025 +7.3R, 2026 (to October) +0.7R.
+- Portfolio: 4.65% a year, volatility 6.9%, Sharpe 0.69, maximum drawdown 8.5%, average exposure 5.5% of equity (at most 37%). Funding paid over 6.5 years totals 13.6% of initial equity; before funding, 6.2% a year with a Sharpe of 0.95.
+- Against the benchmark "spot buy-and-hold at the same average exposure, the rest in cash": 3.5% a year, Sharpe 0.95, maximum drawdown 7.0%. Regressed on an equal-weight BTC/ETH basket: beta 0.055, alpha +1.2% a year (t = 0.54), **not statistically significant**. Holding longs in spot instead (4.2) gives 6.4% a year, Sharpe 0.94, alpha +2.9% a year (t = 1.3), still not significant.
+- The rules as written before these changes (00:00 cut only, shorts at half size, a crisis rule ignoring OI, no portfolio-level limits) give, in the same backtester, 3.65% a year, Sharpe 0.65, maximum drawdown 7.6%.
+- Conclusion: for now this system is a protected, low-dose trend exposure, not proven alpha; these numbers are consistent with the priors below.
+
+**Priors** (literature and experience, not promises):
+
+- A 35% to 45% win rate and a 2.5 to 4 payoff ratio are the typical shape of trend following, not a promise.
+- For scale: cross-asset trend following has a long-run Sharpe of about 0.5 to 1; trading only BTC and ETH, two highly correlated instruments (about 1.2 independent markets), the honest prior is 0.3 to 0.8. 2017 to 2021 was clearly better, after 2022 clearly worse.
+- Figures seen online such as "Sharpe 1, drawdown 20%" belong to the full configuration (pyramiding, 30% per instrument, 50% total exposure, 15% to 20% portfolio volatility). Your first half year is configured at 0.5% to 0.75% risk per trade without pyramiding: about 8 to 16 signals a year, an expected value of 0.3 to 0.6R, and an annual return of only about 2% to 7%. That is deliberate: the first year's goal is to validate the process, not to make money.
+- Measure drawdowns in R, never in percent: 8 to 12 stop-outs in a row = 6 to 9R is normal. At 0.5% risk per trade the prior maximum drawdown is about 15% to 25%; at 0.75% about 20% to 35%.
+- Ranging periods (for example the second half of 2019, April to October 2023, March to October 2024) bring small losses for six months or more. That is normal, not a broken system.
+
+### 3.2 Module B: funding tilt (satellite)
+
+What it earns: the cash flow the crowded side pays the other side, and the liquidation asymmetry crowding creates.
+
+It is not a reason to open positions on its own, but two modifiers of module A:
+
+1. **Cost awareness:** when the funding accumulated while holding exceeds 50% of the trade's initial risk, a review of whether to close is mandatory. For example, with an initial risk of 750 USDT and 375 USDT of funding paid, the trade's expected value has been eroded substantially.
+2. **Crowding reduction:** when the absolute 3-day average of normalised funding exceeds 0.08% and OI has grown more than 20% in 10 days, new signals in the crowded direction are sized × 0.75. This is tail-risk management (high carry signals a rising risk of crashes and liquidations), not a reason to trade the other way; the old rule "add 1.25 times in the opposite direction" had no evidence behind it and was removed.
+
+True funding arbitrage (spot long + perpetual short, no directional exposure, earning the funding) needs a spot account and cross-account capital management; it is a separate system, not covered here. In bull markets it earns 15% to 40% a year and is the institutions' favourite business, which also explains why perpetual longs cost so much in bull markets.
+
+### 3.3 Liquidation cascades: no knife catching
+
+The original version had a module "enter against the cascade the next day". It was withdrawn after the evidence review: K33's statistics on the top 5% liquidation days of each year show BTC averaging +0.78% over the following 30 days with a median of −1.1%, against an unconditional mean of +5.9%; only about a quarter of cascades were a local bottom. Order-flow research also sees a reversal of only about 1.3 basis points, on a 15-minute horizon, which means nothing for daily decisions.
+
+The rule became:
+
+- A day whose move exceeds 3 times the daily volatility (measured over the 20 days before it) **and** whose OI falls more than 10% is a crisis day; new positions are halved from that day's close through the next 5 daily closes in all (`crisisHoldBars = 5`, the lower end of "5 to 10 trading days", the exact number to be set by backtest; K33's data shows weak returns over the following 30 days). Both conditions are required, and the direction of the price plays no part: a day meeting only the first is a shock day and does not reduce size.
+- The OI change is measured on that cut's daily bar (00:00 to 00:00 the next day for the 00:00 cut, 12:00 to 12:00 for the 12:00 cut, in coin terms), taken from OKX's OI history; when unavailable, the shock day counts as a crisis day, and the panel's reason says "OI change unavailable, counted as crisis".
+- Why the OI condition is required: the rule's first implementation missed it, and 6.5 years of backtest showed that "3 × daily volatility" alone marks 37% to 46% of breakout entries as crises, because a breakout day is often that 3 × volatility bar itself, and about half of 3 × volatility days are up days; the trades being halved were precisely those contributing most of the profit.
+- On a cascade day, positions with the trend are not closed (stops and the 20-day channel apply as usual), and no opposite position is opened.
+- Log it as a volatility event, to test the "halve in a crisis" rule afterwards.
+
+### 3.4 Portfolio rules
+
+- At most 3 positions at once (2 for the first three months).
+- Portfolio heat capped at 2.5% of equity, measured at current stop prices, correlated positions × 1.5. With both instruments at 3 units the heat would exceed the cap, so BTC and ETH cannot both be full at once.
+- Total notional exposure capped at 50% of equity (at most 0.5x leverage). After six months this may rise to 100%, after a year, depending on the record, to 150%. Never above 3x.
+- When one instrument's position value exceeds the per-instrument cap (30% of equity in this framework), reduce it back to the cap in the next daily routine. The cap is checked only when ordering, while a winning position grows with the price: in the audit backtest one unit opened at 10% of equity grew to 38% of equity (61% without the crisis halving). Pegasus only warns; it does not place the order for you and does not block anything because of it: the positions table marks the row and gives the amount and contracts to reduce (rounded down to `lotSz`), and the risk panel shows a line; closing orders are allowed as usual. After reducing, cancel the corresponding stop order and place a new one for the remaining contracts (4.2). Backtest result: in the default configuration this rule never triggered in 2020 to 2026 (half a unit at each cut, shock days before 2024 without OI counted as crises and halved, total position at most 37% of equity); rerun with those shock days counted as "no deleveraging" (`pnpm backtest --oi calm`), total exposure reaches 50% and the reduction triggers twice. It is insurance that acts only in extreme cases and does not affect normal results.
+- In each daily close routine, book the funding actually paid or received at each settlement that day to the trade's account; every Sunday, total it and compare with expectations.
+
+---
+
+## 4. Execution on Pegasus
+
+### 4.1 Risk parameters
+
+Set the risk limits in `.env` to match this framework (example for 100,000 USDT of equity; scale proportionally and adjust monthly as equity changes):
+
+| Parameter | Value | Meaning |
 | --- | --- | --- |
-| `RISK_MAX_ORDER_NOTIONAL` | 12000 | 单笔不超过 12% 权益（一个单位是 10%，留一点余量；两个切点时每一笔是 5%） |
-| `RISK_MAX_POSITION_NOTIONAL_PER_INSTRUMENT` | 30000 | 单品种 30%，含 3 个单元的金字塔 |
-| `RISK_MAX_TOTAL_POSITION_NOTIONAL` | 50000 | 总敞口 50%；两个品种同向时第二个品种最多 2 个单元 |
-| `RISK_MAX_LEVERAGE` | 3 | 每个合约的杠杆设 3，永远不用交易所的高倍 |
-| `RISK_DAILY_LOSS_LIMIT` | 5000 | 灾难刹车：按含未实现盈亏的总权益相对 UTC 0 点的回撤触发，约为组合热度 2.5% 的 2 倍。不要设得低于热度（正常止损日就会误触发，你会把它当成噪音），也不要高于热度的 3 倍（失去保护意义） |
+| `RISK_MAX_ORDER_NOTIONAL` | 12000 | One order at most 12% of equity (a unit is 10%, with a little margin; with two cuts each lot is 5%) |
+| `RISK_MAX_POSITION_NOTIONAL_PER_INSTRUMENT` | 30000 | 30% per instrument, including a 3-unit pyramid |
+| `RISK_MAX_TOTAL_POSITION_NOTIONAL` | 50000 | 50% total exposure; with both instruments on the same side the second takes at most 2 units |
+| `RISK_MAX_LEVERAGE` | 3 | Set each contract's leverage to 3; never use the exchange's high leverage |
+| `RISK_DAILY_LOSS_LIMIT` | 5000 | Disaster brake: triggers on total equity including unrealised P&L falling from its 00:00 UTC level; about twice the 2.5% portfolio heat. Do not set it below the heat (a normal stop-out day would trip it and you would treat it as noise), nor above 3 times the heat (it would no longer protect) |
 | `RISK_MAX_OPEN_ORDERS` | 10 | |
-| `RISK_PRICE_BAND_PCT` | 0.02 | 限价不离标记价 2% 以上 |
-| `RISK_MAX_SLIPPAGE_PCT` | 0.002 | 市价单滑点超过 0.2% 拒绝 |
+| `RISK_PRICE_BAND_PCT` | 0.02 | Limit prices no more than 2% from the mark |
+| `RISK_MAX_SLIPPAGE_PCT` | 0.002 | Market orders refused above 0.2% slippage |
 
-**熔断触发后 Pegasus 的行为（必须知道）**：kill switch 打开后会撤掉账户的全部挂单（只读 key 或未配置 key 时 Pegasus 无法撤单和平仓，页面会提示到 OKX 上自行操作），并拒绝一切**开仓和加仓**订单。平仓方向的订单照常放行：净持仓模式下勾选 reduce-only 的单，双向持仓模式下方向与持仓相反的单（卖出平多、买入平空），以及持仓表的「Close」一键市价平仓。日亏熔断在次日 UTC 0 点自动解除；手动打开的 kill switch 不会自动解除。关掉再打开终端不会解除熔断，当日亏损也照旧累计；当日亏损仍超过限额时手动解除需要二次确认，确认后以当前权益为新的基准（只用于资金划出这类非交易亏损）。在 OKX 侧直接挂的条件止损单不受 Pegasus 熔断影响。熔断的目的是阻止报复性交易，不是阻止你离场。
+**What Pegasus does when the breaker trips (you must know this):** once the kill switch is on, all the account's open orders are cancelled (with a read-only key or no key, Pegasus cannot cancel or close, and the page says to do it on OKX), and every **opening or adding** order is refused. Closing orders still go through: reduce-only orders in net mode, orders opposite to the position in long/short mode (sell to close a long, buy to close a short), and the positions table's one-click market "Close". The daily loss breaker releases automatically at 00:00 UTC the next day; a manually switched kill switch does not. Closing and reopening the terminal does not release the breaker, and the day's loss keeps accumulating; releasing it by hand while the day's loss still exceeds the limit needs a second confirmation, after which the current equity becomes the new baseline (only for non-trading losses such as withdrawals). Conditional stop orders placed directly on OKX are not affected by the Pegasus breaker. The breaker exists to stop revenge trading, not to stop you exiting.
 
-**公式与风控参数冲突时怎么办**：
+**When the formula and the risk limits conflict:**
 
-- 仓位公式算出的名义超过单笔上限时，按上限下单，接受这笔实际风险低于 0.75%，并把实际风险记入日志。**不要拆成两张单绕过**：单笔上限只检查每一张单，拆单能绕过它，但压缩期突破后恰恰最容易跳空，上限是保护不是障碍。
-- 加仓单必须过组合热度检查，热度按当前止损价重算。
-- 张数向下取整；最小下单量的止损亏损超过单笔预算就不交易该标的（见 2.2）。
+- When the formula's notional exceeds the per-order cap, order at the cap, accept an actual risk below 0.75%, and log the actual risk. **Do not split it into two orders to get around the cap:** the per-order cap checks each order only, so splitting gets around it, but gaps are most likely right after a breakout from compression; the cap is protection, not an obstacle.
+- Adds must pass the portfolio heat check, with heat recomputed at current stop prices.
+- Round contracts down; if the minimum order size's loss at the stop exceeds the budget per trade, do not trade that instrument (see 2.2).
 
-### 4.2 下单方式
+### 4.2 How to place orders
 
-- **进场**：某个切点的日线收盘（UTC 0 点或 12 点）后信号成立，在收盘后的两小时内（0 点到 2 点，或 12 点到 14 点）用限价单挂在该切点收盘价 ± 0.1%（买单挂低、卖单挂高），张数以 SIGNALS 面板该切点那一行给出的为准（两个切点时是半个单位，`SIGNAL_PHASES` 只设一个切点时是整个单位，不要再自己减半）；两小时未成交则改市价。低频策略里进场价差一点无所谓，错过趋势才贵。避开 15:00 和 20:00 UTC 前后（美盘切换，盘口最薄）和月度期权到期日 08:00 UTC 前后挂限价单。
-- **盘口只用于执行**：下单前看 SIGNALS 面板的 Book 列。20 档深度比平时薄一半以上，把 ATR 止损倍数放宽到 3 或减仓；买卖失衡只用来决定限价单挂在哪一侧，不用来判断方向。
-- **止损**：Pegasus 把止损**随进场单一起提交**：在下单面板的 Stop (mark) 栏填初始止损价（SIGNALS 面板的 Apply 会把该方向的计划止损价带入），预览里核对止损价和「Loss at stop」（按预览张数在触发价成交的亏损）。订单带着 OKX 的附带止损（`attachAlgoOrds`）发出：**标记价触发**（Pegasus 显式传 `mark`，OKX 默认是最新价）、市价执行，由交易所在进场单**完全成交之后**生成，不需要 Pegasus 在线。**部分成交期间没有止损**：按 OKX 官方文档，附带止损只在母单完全成交后才生成；限价进场单部分成交、余量还挂着的时候，已成交的那部分仓位没有任何止损保护，订单表的 Stop 栏会标出这一点。一笔都没成交就撤单的，止损一并作废。**完全成交后交易所也可能没有建出止损**：例如成交时标记价已经越过止损价（OKX 错误码 51302 / 51304），这时订单带着失败原因回来（`Order.slFailReason`），终端弹出一条不会自动消失的错误提醒「STOP-LOSS NOT CREATED / 止损单未创建」，每张订单只提醒一次。看到它，这笔仓位就是没有止损的：标记价还在计划止损价的盈利一侧，立即用持仓表 Stop 栏的 add stop 补挂（标记价触发、市价）；标记价已经越过计划止损价，按下面「跳空与穿越」的规则立刻市价离场，不要挂一张已经在价格另一侧的止损单。只有开仓单能带止损；止损价必须同时在委托价和当前标记价的亏损一侧，否则服务器拒绝下单。两个切点的两笔各带各的止损。**止损单在终端里管理**：进场单完全成交后，止损单是交易所侧的条件单，列在底部的 Stops 标签页（触发价、触发价类型、数量、有没有对应的仓位），持仓表的 Stop 栏显示每个仓位的止损价和覆盖情况：「no stop」是没有止损，「covers X of Y ct」是只覆盖了一部分，「stops X ct > position Y ct」是止损单张数超过持仓（某一笔已经出场，它的止损单还挂着）。这份列表是服务器从 OKX 读来的：每 60 秒随账户对账读一次，订单成交或撤销、持仓变化之后 1 秒和 5 秒各再读一次，标签页上写着读取时间，点 Refresh 立即重读；在 OKX 上直接做的改动最多晚一分钟才显示。所以 (1) 20 日通道出场位越过初始止损后，在 Stops 标签页该止损单的 New stop 栏填通道位，点 Move；只允许向有利方向移动（往不利方向移动时终端会先要求确认）。改的只是触发价，触发价类型和数量不变；标记价触发的止损单，新触发价必须在当前标记价的亏损一侧，否则服务器拒绝；(2) 每次收盘流程里看持仓表的 Stop 栏：每个仓位都有止损价、没有上面三种标记，把委托号（algoId）和所属切点记进交易日志；(3) **没有止损的仓位立即补挂**：没填 Stop 栏就成交的单、在 OKX 上直接开的仓、以及「止损单未创建」的仓位，持仓表的 Stop 栏会标「no stop」，旁边有 add stop 按钮：点它、填触发价，终端按标记价触发、市价执行给还没有止损覆盖的张数挂一张止损单（只覆盖了一部分的仓位同样补齐缺的那部分）。触发价必须在当前标记价的亏损一侧；仓位已经被止损单全部覆盖时服务器拒绝再挂，避免止损张数超过持仓；(4) **某一笔出场后撤掉它的止损单**：一笔按 20 日通道出场（或按 3.4 减仓）时只平掉这一笔的张数：在下单面板下一张数量等于这一笔张数的单（净持仓模式勾选 reduce-only，双向持仓模式选平仓方向）。**不要用持仓表的「Close」**：它把该标的这个方向的整个仓位市价平掉，另一个切点的那一笔也在里面；「Close」只用于整个标的离场，用过之后该标的的所有止损单都要撤掉。平掉一笔之后，它附带的止损单数量仍是这一笔的成交量；同一标的另一个切点的那一笔还在，仓位没有消失，这张止损单会继续有效，标记价之后跌到它的触发价时，会把另一笔的张数市价平掉，而没有任何规则要求这次出场。所以平掉一笔的同一次流程里，必须在 Stops 标签页撤掉这一笔的止损单（按触发价和数量认出它，点 Cancel）；这时持仓表会标出「stops X ct > position Y ct」，撤掉之后标记消失。减仓不是平掉整笔：止损单的数量不能直接改，撤掉那张止损单，再用持仓表的 add stop 按剩余张数重新挂一张（先撤后挂之间仓位没有止损，两步连着做）。整个仓位都平掉后，Stops 标签页里带「no position」标记的就是遗留的止损单，全部撤掉。这是「不撤销止损」唯一的例外；(5) **部分成交的进场单**：两小时窗口结束时如果限价单只成交了一部分，先撤掉余量，然后看持仓表的 Stop 栏：已成交部分的止损单如果生成了，几秒内就会显示出来（官方文档没有写明「部分成交后撤单」是否为已成交部分生成止损，终端此时会弹出一条不会自动消失的提醒），显示「no stop」就立即用 add stop 补挂；余下的张数用一张新的市价单补进，它带自己的止损。还挂着没成交的进场单，它的止损还不是条件单，不在 Stops 标签页里；要改它，撤单重下。kill switch 的撤单只撤普通挂单，不动已生效的止损单。**用纸面交易（`pnpm start --paper`）时，订单、持仓和止损单都在 Pegasus 自己的纸面交易所里，上面这些操作全部在终端里完成，没有 OKX 那一侧。** **接真实的 OKX 账户之前，先在 OKX 模拟盘下一笔带止损的小单，在 OKX App 里确认止损单已生成且触发价类型是标记价；再在终端里把它移动一次、撤销一次、用 add stop 补挂一次，每次都到 OKX App 里核对结果（这三个操作在真实交易所上还没有验证过）。** **没有交易所止损单的仓位视为违规交易，必须在下一次检查时平掉。** 2.5 ATR 的宽止损是为了少被日内噪音扫出，“每天只在两次收盘后各看一次”的前提是交易所那边有人替你盯着。
-- **跳空与穿越**：止损是“最晚在此离场”，不是“保证在此价格离场”。单日 15% 到 40% 的行情会直接穿过 2.5 ATR（约 7.5%），一笔计划亏 1R 的交易会亏 2R 到 4R，两三个同向仓位同时发生就是一天 5% 到 9%。因此：(1) 单笔风险是“正常触发”的预算，穿越损失由组合热度的余量承担，所以 BTC 与 ETH 同向按 1.5 倍计这条规则不可放松；(2) 价格已经远超止损位时，立刻市价离场，不等反弹、不改止损、不因为“已经亏这么多”而继续持有；(3) 回测里止损必须按“触发后的真实成交价 + 滑点”成交，不能按止损价成交。
-- **止盈**：没有固定止盈。趋势模块靠 20 日通道跟踪出场。
-- **多头可以用现货表达（可选，手工）**：总敞口上限是权益的一半，做多根本不需要杠杆，而永续多头在为这份用不到的杠杆付资金费。审计回测里 35 笔多头的毛利是 91R，付出的资金费是 32.5R；顺势做多期间的资金费大约是全时段平均的两倍，因为趋势最强的时候恰恰是资金费最贵的时候。回测工具的对比（`pnpm backtest --long-venue spot`，多头不付资金费、按现货手续费 0.1% 计）：年化 6.4% 对 4.65%，夏普 0.94 对 0.69。做法：多头信号成立时，按 SIGNALS 面板那一行的币数在 OKX 买现货，再挂一张现货的条件单做止损；空头（如果打开）仍然用永续。要知道的三件事：(1) Pegasus 是永续终端，看不到现货仓位，它的敞口限额、超限提示和熔断都不包括现货，这部分要自己记账；(2) 现货条件单只能按最新价触发，没有标记价；(3) 资金费低的时候这样做省得不多（2025 年和 2026 年 BTC 的资金费大约是年化 5% 和 3%），它最值钱的时候是牛市，而牛市正是系统赚钱的时候。这是你在 OKX 上手工执行的选项，Pegasus 不会替你做。
-- **保证金模式**：全仓 (cross)，每个合约的杠杆设 3（OKX 的杠杆按合约和方向分别设置；全仓模式下它只决定占用保证金的多少，和 `RISK_MAX_LEVERAGE` 保持一致即可，不是安全来源）。按本框架的仓位（单元名义 ≤ 10%、单品种 ≤ 30%），无论全仓还是逐仓，强平距离都在 30% 左右，是 7.5% 止损距离的约 4 倍，正常情况下不会被强平。选全仓的理由是操作简单、不用给每个仓位单独划拨保证金；代价是所有仓位共用全部账户权益作抵押，任何一个仓位失控（止损没有执行、交易所故障时的瀑布）会消耗整个账户，而且 BTC 和 ETH 同向持仓在崩盘日按标记价同时计入同一个保证金率。这正是组合热度上限和 1.5 倍相关性系数存在的原因，也是 1.5 节“只放交易需要的资金在交易所”的原因。
+- **Entry:** once a cut's daily close (00:00 or 12:00 UTC) confirms a signal, within two hours of the close (00:00 to 02:00, or 12:00 to 14:00) place a limit order at that cut's close ± 0.1% (buys below, sells above), for the contracts the SIGNALS panel gives on that cut's row (half a unit with two cuts, a whole unit when `SIGNAL_PHASES` sets a single cut; do not halve it again yourself); if it has not filled after two hours, switch to market. In a low-frequency strategy a slightly worse entry does not matter; missing the trend is what is expensive. Avoid placing limit orders around 15:00 and 20:00 UTC (the US session handover, when the book is thinnest) and around 08:00 UTC on monthly option expiry days.
+- **The order book is for execution only:** before ordering, look at the Book column of the SIGNALS panel. If the 20-level depth is less than half its usual size, widen the ATR stop multiple to 3 or reduce the size; use the bid/ask imbalance only to decide which side to rest a limit order on, never to judge direction.
+- **Stops:** Pegasus submits the stop **together with the entry order**: enter the initial stop price in the order ticket's Stop (mark) field (the SIGNALS panel's Apply fills in the planned stop for that direction), and check the stop price and "Loss at stop" (the loss at the previewed size if filled at the trigger) in the preview. The order is sent with an OKX attached stop (`attachAlgoOrds`): **triggered on the mark price** (Pegasus explicitly sends `mark`; OKX's default is the last price), executed at market, and created by the exchange **after the entry order is fully filled**, with no need for Pegasus to be online. **There is no stop while partially filled:** per OKX's documentation, an attached stop is only created after the parent order is fully filled; while a limit entry is partially filled with the rest still resting, the filled part of the position has no stop protection at all, and the Stop column of the orders table marks this. If the order is cancelled with nothing filled, the stop is void with it. **The exchange may also fail to create the stop after a full fill:** for example when the mark has already passed the stop price at fill time (OKX error codes 51302 / 51304); the order then comes back with the reason (`Order.slFailReason`), and the terminal shows a sticky error "STOP-LOSS NOT CREATED", once per order. When you see it, that position has no stop: if the mark is still on the profitable side of the planned stop, immediately add one with add stop in the positions table's Stop column (mark-triggered, at market); if the mark has already passed the planned stop, exit at market immediately per "gaps and gap-through" below; do not place a stop that is already on the other side of the price. Only opening orders can carry a stop; the stop price must be on the losing side of both the order price and the current mark, or the server refuses the order. With two cuts, each lot carries its own stop. **Stop orders are managed in the terminal:** once the entry is fully filled, the stop is a conditional order on the exchange, listed in the Stops tab at the bottom (trigger price, trigger type, size, whether it has a matching position); the Stop column of the positions table shows each position's stop price and coverage: "no stop" means no stop, "covers X of Y ct" means only part is covered, "stops X ct > position Y ct" means the stop orders hold more contracts than the position (a lot has exited and its stop is still resting). The server reads this list from OKX: every 60 seconds with the account reconcile, and again 1 and 5 seconds after an order fills or is cancelled or a position changes; the tab shows the read time, and Refresh rereads immediately; changes made directly on OKX can take up to a minute to appear. So (1) once the 20-day channel exit passes the initial stop, enter the channel level in the New stop field of that stop order in the Stops tab and click Move; only moves in the favourable direction are allowed (moving it the unfavourable way asks for confirmation first). Only the trigger price changes, not the trigger type or the size; for a mark-triggered stop, the new trigger must be on the losing side of the current mark, or the server refuses; (2) in each close routine, check the positions table's Stop column: every position has a stop price and none of the three marks above; log the order id (algoId) and the cut it belongs to; (3) **add a stop to any position without one immediately:** orders filled without a Stop field, positions opened directly on OKX, and positions whose "stop-loss not created" alert appeared are marked "no stop" in the positions table's Stop column, with an add stop button next to it: click it and enter a trigger, and the terminal places a mark-triggered, market stop for the contracts not yet covered (a partly covered position likewise gets the missing part). The trigger must be on the losing side of the current mark; when the position is already fully covered, the server refuses another stop, so that stop contracts never exceed the position; (4) **cancel a lot's stop after that lot exits:** when a lot exits on the 20-day channel (or is reduced per 3.4), close only that lot's contracts: an order in the order ticket for exactly that lot's contracts (reduce-only in net mode, the closing side in long/short mode). **Do not use the positions table's "Close":** it closes the whole position on that side of the instrument at market, the other cut's lot included; "Close" is only for exiting the whole instrument, after which all its stop orders must be cancelled. After a lot is closed, its attached stop still holds that lot's filled size; the other cut's lot on the same instrument is still open, the position has not disappeared, and the stop remains live: if the mark later falls to its trigger, it closes the other lot's contracts at market with no rule calling for that exit. So in the same routine that closes a lot, cancel that lot's stop in the Stops tab (identify it by trigger and size, click Cancel); the positions table shows "stops X ct > position Y ct" until you do. A reduction is not a whole-lot exit: a stop order's size cannot be edited directly, so cancel that stop and place a new one for the remaining contracts with add stop in the positions table (the position has no stop between the cancel and the new order, so do both steps together). Once the whole position is closed, any stop in the Stops tab marked "no position" is a leftover; cancel them all. This is the only exception to "never remove a stop"; (5) **partially filled entries:** if a limit order has only partly filled when the two-hour window ends, cancel the remainder first, then check the positions table's Stop column: if a stop was created for the filled part it appears within seconds (OKX's documentation does not say whether cancelling after a partial fill creates a stop for the filled part; the terminal shows a sticky alert at that moment); if it shows "no stop", add one immediately with add stop; fill the remaining contracts with a new market order, which carries its own stop. An entry order still resting unfilled has a stop that is not yet a conditional order and does not appear in the Stops tab; to change it, cancel and re-place the order. The kill switch cancels only ordinary open orders, not stop orders already live. **On paper trading (`pnpm start --paper`), orders, positions and stops all live in Pegasus's own paper exchange; everything above is done in the terminal, with no OKX side.** **Before connecting a real OKX account, place a small order with a stop on OKX demo trading and confirm in the OKX app that the stop was created and that its trigger type is mark price; then move it once, cancel it once and add one with add stop once in the terminal, checking the result in the OKX app each time (these three operations have not yet been verified on the real exchange).** **A position without an exchange stop is a rule violation and must be closed at the next check.** The wide 2.5 ATR stop exists to avoid being shaken out by intraday noise; "look only once after each of the two closes" assumes the exchange is watching for you.
+- **Gaps and gap-through:** a stop means "out here at the latest", not "out at this price guaranteed". A 15% to 40% day goes straight through 2.5 ATR (about 7.5%): a trade planned to lose 1R loses 2R to 4R, and two or three same-side positions together make 5% to 9% in a day. Therefore: (1) the risk per trade is the budget for a "normal trigger"; gap-through losses are absorbed by the headroom in portfolio heat, so the rule counting BTC and ETH on the same side × 1.5 may not be relaxed; (2) when the price is already far beyond the stop, exit at market immediately: do not wait for a bounce, do not move the stop, do not hold on because "it has already lost this much"; (3) in backtests, a stop must fill at "the real price after the trigger + slippage", never at the stop price.
+- **Take-profit:** there is no fixed take-profit. The trend module exits on the 20-day channel trail.
+- **Longs can be held in spot (optional, by hand):** total exposure is capped at half the equity, so longs do not need leverage at all, while a perpetual long pays funding for leverage it does not use. In the audit backtest the 35 longs made 91R gross and paid 32.5R of funding; funding while long with the trend runs about twice its all-period average, because trends are strongest exactly when funding is most expensive. The backtester's comparison (`pnpm backtest --long-venue spot`: longs pay no funding and spot fees of 0.1%): 6.4% a year vs 4.65%, Sharpe 0.94 vs 0.69. How: when a long signal fires, buy the coin amount of that SIGNALS row in spot on OKX, then place a spot conditional order as the stop; shorts (if turned on) still use perpetuals. Three things to know: (1) Pegasus is a perpetual terminal and does not see spot positions; its exposure limits, cap warnings and breaker do not include spot, so keep your own books for it; (2) spot conditional orders can only trigger on the last price, not the mark; (3) when funding is low the saving is small (BTC funding was about 5% and 3% a year in 2025 and 2026); it is worth most in bull markets, which is exactly when the system makes money. This is an option you execute by hand on OKX; Pegasus will not do it for you.
+- **Margin mode:** cross, with each contract's leverage set to 3 (OKX sets leverage per contract and side; in cross margin it only decides how much margin is used; keep it in line with `RISK_MAX_LEVERAGE`; it is not a source of safety). At this framework's sizes (unit notional ≤ 10%, per instrument ≤ 30%), the liquidation distance is about 30% whether cross or isolated, about 4 times the 7.5% stop distance, so liquidation should not happen in normal conditions. Cross is chosen because it is simple, with no margin to allocate to each position; the price is that all positions share the whole account equity as collateral, so any one position out of control (a stop not executed, a cascade during an exchange outage) consumes the whole account, and BTC and ETH positions on the same side count in the same margin ratio at the mark on a crash day. That is why the portfolio heat cap and the 1.5 correlation factor exist, and why section 1.5 says to keep only the capital trading needs on the exchange.
 
-### 4.3 每次收盘后 15 分钟的流程（每天两次）
+### 4.3 The 15-minute routine after each close (twice a day)
 
-UTC 0 点和 12 点各做一遍，每次只处理刚收盘的那个切点（SIGNALS 面板里标着 latest close 的那几行）和属于它的那一笔仓位。`SIGNAL_PHASES` 只设一个切点时，每天只在那个切点收盘后做一遍，面板上没有另一个切点的行，每个标的也只有一笔。
+Do it once at 00:00 UTC and once at 12:00 UTC, each time handling only the cut that just closed (the rows marked latest close in the SIGNALS panel) and the lots belonging to it. With `SIGNAL_PHASES` set to a single cut, do it once a day after that cut's close; the panel has no rows for the other cut, and each instrument has only one lot.
 
-1. 收盘后（UTC 0 点后或 12 点后）看该切点的日线收盘：更新三个状态指标。
-2. 对该切点的每一笔持仓检查出场条件和止损；需要动作的立即执行，只动这一笔的张数（下一张这一笔张数的平仓单，不用「Close」，它会把另一笔也平掉，见 4.2 的 (4)）；这一笔出场后立刻在 Stops 标签页撤掉它的止损单（另一笔的止损单不动）。仍持有的，看持仓表的 Stop 栏核对止损单仍在、数量一致，需要上移的在 Stops 标签页上移；已出场的各笔确认没有遗留的止损单（带「no position」标记的）。
-3. 对每个标的检查该切点的进场条件；成立的填检查表后按面板该行的张数下单（两个切点时是半个单位），止损价填在下单面板的 Stop (mark) 栏随单提交，完全成交后在持仓表的 Stop 栏核对止损单已生成。终端提示「止损单未创建」时按 4.2 处理：立即手工挂，标记价已越过计划止损价就市价离场。限价单只部分成交时，已成交的部分没有止损，按 4.2 的 (5) 处理。
-4. 记录当日资金费。
-5. 关掉终端。盘中不看。
+1. After the close (after 00:00 or 12:00 UTC), look at that cut's daily close: update the three regime indicators.
+2. For each of that cut's lots, check the exit conditions and the stop; act immediately where needed, on that lot's contracts only (a closing order for that lot's contracts, not "Close", which would close the other lot too, see 4.2 (4)); once the lot has exited, cancel its stop in the Stops tab immediately (leave the other lot's stop alone). For lots still held, check in the positions table's Stop column that the stop is still there with the right size, and move it up in the Stops tab where needed; for lots that exited, confirm no stop is left over (marked "no position").
+3. For each instrument, check that cut's entry conditions; where they hold, fill in the checklist and order the contracts on the panel's row (half a unit with two cuts), with the stop price in the order ticket's Stop (mark) field submitted with the order; once fully filled, check in the positions table's Stop column that the stop was created. If the terminal shows "stop-loss not created", follow 4.2: place one by hand immediately, or exit at market if the mark has passed the planned stop. If a limit order only partly fills, the filled part has no stop; follow 4.2 (5).
+4. Record the day's funding.
+5. Close the terminal. Do not watch during the day.
 
 ---
 
-## 5. 验证与评估
+## 5. Validation and evaluation
 
-**没有经过验证的策略只是假设。** 顺序：
+**An unvalidated strategy is only a hypothesis.** The order:
 
-1. **回测**：仓库里已经有回测工具 `packages/backtest`：`pnpm backtest` 跑默认配置，`pnpm backtest --help` 列出全部参数。它在每一根已收盘的日线上调用 SIGNALS 面板背后的同一个函数（`buildSignalReport`），所以规则改动是用实盘会跑的那份代码检验的；默认参数对应本文档的框架（两个切点、空头关闭、带 OI 条件的危机规则、盘中移动止损、单品种 30% 减仓）；没有建模的有三处：3.1 的“资金费连续 3 天超过 0.15% 减半”、3.2 的累计资金费评估，以及默认关闭的组合热度上限。数据：OKX `history-candles` 的 `1Dutc` 和 `12Hutc`（永续合约的历史从 2020-01 开始，所以第一笔决策在 2020-04）；OKX 的 OI 历史（2024-02 才开始，之前的 OI 变化取不到，冲击日按危机日处理；`--oi calm` 和 `--oi none` 用来看这个假设的影响）；资金费用 Binance 同品种的全史作近似（OKX 的 `funding-rate-history` 只保留约 3 个月）。时序规则写在 `packages/backtest/src/engine.ts` 的文件头，每一条都有测试钉住：某个切点的决策在它的日线收盘时做出，**在该切点下一根日线的开盘价成交**，绝不用信号那根 K 线的收盘价（那是前视偏差）；止损单挂在交易所，K 线内触及就出场，按开盘价和止损价里较差的一个成交（跳空穿越按开盘价）；同一时刻先处理所有出场和减仓，再检查开仓的限额。费用按成交名义收取：进场和通道出场各 0.05% 手续费加 0.05% 滑点，止损出场 0.05% 加 0.15%；资金费按每次结算时刻持有的名义逐次扣减，报告同时给出扣与不扣资金费的两条权益曲线。组合层默认执行 3.4 的最多 3 个标的、总敞口 50% 和单品种 30% 减仓，组合热度上限用 `--heat-cap` 打开。输出逐笔交易（R、出场原因、资金费）、按年份 / 方向 / 切点分组的 R 统计、最大两笔和去掉它们之后的合计、亏损超过 1.5R 的笔数、组合的年化 / 波动 / 夏普 / 最大回撤 / 敞口，以及对等权现货篮子的回归（alpha、beta）。BTC 和 ETH 跑一遍默认配置大约两分钟。这个工具的结果和审计时独立写的另一套实现逐笔对过账：同样的规则下 66 笔里 65 笔的进出场日期、出场原因和毛 R 完全一致，剩下一笔只差在出场手续费按哪个名义计。
-2. **参数稳健性**：把 55 日改成 40 到 80、20 日改成 10 到 30、ATR 倍数改成 2 到 4，看结果是否平滑变化。好的系统在一片参数区域里都能赚钱，只在一个点上赚钱的系统是过拟合。参数网格用 `pnpm backtest --sweep entry=40:80:10,exit=10:30:5,atr=2:4:0.5`。过滤器一次只测一个，先登记再测：震荡过滤（效率比阈值 0.1 到 0.4）、资金费闸门、OI 拥挤度减仓、ETF 流向倾斜、第二档速度（先测快的一侧，见第 8 节）。一个 300 笔的回测最多支持 2 到 3 个过滤器（`docs/edge-research.md` 第 5 节）。
-3. **样本外**：用 2019 到 2022 定参数，2023 之后验证。
-4. **模拟盘**：用 Pegasus 的纸面交易（`pnpm start --paper`：行情是 OKX 实盘的，账户是本机虚拟的，不需要 API key，见 README）或 OKX 模拟盘，至少 3 个月。纸面交易按真实盘口成交、按 OKX 实际结算的费率收付资金费，程序关着的时间在下次启动时按历史 K 线补算止损和挂单；它不模拟强平和排队，挂着的限价单一到价就算全部成交，比真实略乐观。不设笔数门槛（55 日突破在 BTC+ETH 上一年通常只有 6 到 12 笔，两个月往往只有 1 到 2 笔）。验证的是每日流程、下单、交易所侧止损挂单、日志和资金费记账，不看盈亏；执行错误为零才算通过。期间若没有信号，每周至少用一个历史日期做一次纸面演练（从信号判定到张数计算、挂止损、写日志全流程）。
-5. **小资金实盘**：计划资金的 20%，跑 6 个月或完成 6 笔交易（先到者），同样以执行无误为合格标准。
-6. **全额**：条件是流程合规（违规 + 漏单占比 < 5%）和执行跟踪误差达标，不是实盘盈利。
+1. **Backtest:** the repository has a backtester, `packages/backtest`: `pnpm backtest` runs the default configuration and `pnpm backtest --help` lists every flag. On every closed daily bar it calls the same function behind the SIGNALS panel (`buildSignalReport`), so rule changes are tested with the code that runs live; the defaults match this document's framework (two cuts, shorts off, the crisis rule with its OI condition, intraday trailing stops, the 30% per-instrument reduction); three things are not modelled: 3.1's "halve after 3 days of funding above 0.15%", 3.2's accumulated-funding review, and the portfolio heat cap, off by default. Data: OKX `history-candles` `1Dutc` and `12Hutc` (perpetual history starts in 2020-01, so the first decision is in 2020-04); OKX's OI history (starting only in 2024-02; earlier OI changes are unavailable and shock days count as crisis days; `--oi calm` and `--oi none` show the effect of that assumption); funding approximated by Binance's full history for the same instrument (OKX's `funding-rate-history` keeps only about 3 months). The timing rules are in the header of `packages/backtest/src/engine.ts`, each pinned by a test: a cut's decision is made at its daily close and **fills at the open of that cut's next daily bar**, never at the signal bar's close (that would be look-ahead bias); stops rest on the exchange and exit when touched within a bar, filling at the worse of the open and the stop price (a gap-through fills at the open); at any moment all exits and reductions are processed first, then the limits for new entries are checked. Fees are charged on filled notional: entries and channel exits 0.05% fee plus 0.05% slippage, stop exits 0.05% plus 0.15%; funding is deducted at each settlement on the notional held at that moment, and the report gives equity curves both with and without funding. At the portfolio level the defaults enforce 3.4's at most 3 instruments, 50% total exposure and 30% per-instrument reduction; the heat cap is turned on with `--heat-cap`. The output: every trade (R, exit reason, funding), R statistics by year / side / cut, the two largest trades and the total without them, the number of trades losing more than 1.5R, the portfolio's annual return / volatility / Sharpe / maximum drawdown / exposure, and a regression on an equal-weight spot basket (alpha, beta). One default run on BTC and ETH takes about two minutes. Its results were reconciled trade by trade with another implementation written independently during the audit: under the same rules, 65 of 66 trades match exactly in entry and exit dates, exit reason and gross R; the remaining one differs only in which notional the exit fee is charged on.
+2. **Parameter robustness:** change 55 days to 40 to 80, 20 days to 10 to 30, the ATR multiple to 2 to 4, and check that results change smoothly. A good system makes money across a region of parameters; one that makes money at a single point is overfitted. The grid: `pnpm backtest --sweep entry=40:80:10,exit=10:30:5,atr=2:4:0.5`. Test filters one at a time, registering each before testing: the range filter (efficiency ratio thresholds 0.1 to 0.4), the funding gate, the OI crowding reduction, an ETF-flow tilt, a second speed (test the fast side first, see section 8). A 300-trade backtest supports at most 2 to 3 filters (`docs/edge-research-en.md`, section 5).
+3. **Out of sample:** set parameters on 2019 to 2022, validate from 2023 on.
+4. **Paper trading:** Pegasus's paper trading (`pnpm start --paper`: OKX live market data, a local simulated account, no API key needed, see the README) or OKX demo trading, for at least 3 months. Paper trading fills on the real order book and settles funding at OKX's actual rates, and time the program was off is replayed from historical candles for stops and resting orders at the next start; it does not simulate liquidation or queues, and a resting limit counts as fully filled once the price reaches it, slightly more optimistic than reality. No minimum trade count (the 55-day breakout on BTC+ETH usually gives only 6 to 12 trades a year, often only 1 or 2 in two months). What is validated is the daily routine, ordering, exchange-side stops, the log and funding bookkeeping, not the P&L; it passes only with zero execution errors. If there are no signals in the period, do at least one paper drill a week on a historical date (the whole flow from signal to sizing, placing the stop and writing the log).
+5. **Small live capital:** 20% of the planned capital, for 6 months or 6 trades (whichever comes first), again judged on error-free execution.
+6. **Full size:** the conditions are process compliance (violations + missed signals < 5%) and execution tracking error within bounds, not live profit.
 
-**统计现实**：模块 A 在 BTC、ETH 上每年只产生大约 6 到 12 笔交易，100 笔实盘要 8 到 15 年；而且趋势系统单笔 R 的标准差约 2 到 3R，100 笔时期望值的标准误仍有 0.2 到 0.3R，无法把 0.3R 和 0 区分开。实盘样本永远不足以单独证明系统有效，统计检验只能在回测里做：把 BTC 日线拉到 2014 年（用现货历史）、ETH 拉到 2017 年，再跨 8 到 10 个流动性靠前的币种检验同一套 55/20 规则，目标总样本 300 笔以上。模拟盘和实盘只回答一个问题：你能不能按规则执行。跨币种检验时要用“当时”的币种名单，不能用今天的前十名：审计用 2021 年以前上市、至今仍在交易的 42 个永续合约试过同一套规则，多头突破合计为正（548 笔，平均 +0.82R），但 2024 到 2026 年这批老币的多头是 −0.22R（227 笔），空头合计接近零（2020 到 2021 年的牛市里明显为负）；而这份名单本身已经剔除了退市的币，结果偏乐观。
+**Statistical reality:** module A produces only about 6 to 12 trades a year on BTC and ETH, so 100 live trades take 8 to 15 years; and a trend system's per-trade R has a standard deviation of about 2 to 3R, so after 100 trades the standard error of the expected value is still 0.2 to 0.3R, unable to tell 0.3R from 0. Live samples will never prove the system on their own; statistical tests can only be done in backtests: extend BTC daily bars back to 2014 (using spot history) and ETH to 2017, then test the same 55/20 rules across 8 to 10 of the most liquid coins, aiming for 300+ trades in total. Paper and live trading answer one question only: can you execute the rules? Cross-coin tests must use the coin list "as of the time", not today's top ten: the audit tried the same rules on the 42 perpetual swaps listed before 2021 and still trading; long breakouts were positive overall (548 trades, average +0.82R), but these older coins' longs in 2024 to 2026 were −0.22R (227 trades), and shorts were near zero overall (clearly negative in the 2020 to 2021 bull market); and the list itself already excludes delisted coins, so the result is optimistic.
 
-**执行跟踪误差**：每笔实盘的 R 与同一信号按回测规则得到的纸面 R 对比，滚动 10 笔的平均差异绝对值 < 0.15R。超过就说明滑点、资金费或执行纪律出了问题，这才是实盘要回答的问题。
+**Execution tracking error:** compare each live trade's R with the paper R the same signal gets under the backtest rules; the rolling 10-trade average absolute difference must be < 0.15R. Above that, slippage, funding or execution discipline has gone wrong, and that is the question live trading actually has to answer.
 
-**漏单即违规**：每一个成立但没有执行的信号都记为违规，并把它的纸面结果记入日志。趋势系统最常见的失败不是止损太多，而是连亏之后漏掉那笔大行情。
+**A missed signal is a violation:** every signal that fired but was not executed is recorded as a violation, with its paper result in the log. The most common failure of trend systems is not too many stop-outs, but missing the one big move after a losing streak.
 
-**评估指标**（合格线用于回测；实盘的判断标准是“实盘 R 序列是否落在回测 R 分布的正常范围内”：从回测的 R 序列中有放回地抽取与实盘同样笔数的样本，重复 1000 次，若实盘累计 R 低于这 1000 次结果的 10% 分位，才视为系统可能失效，否则只检查执行，不改系统；`pnpm backtest --live-r live.json` 直接给出这个分位。这是判断系统是否还有效的**主要**检验）：
+**Evaluation metrics** (the pass lines apply to backtests; the live criterion is "whether the live R series falls within the normal range of the backtest's R distribution": draw, with replacement, as many trades as the live record from the backtest's R series, 1000 times; only if the live cumulative R is below the 10th percentile of those 1000 results is the system considered possibly broken; otherwise check only the execution and do not change the system; `pnpm backtest --live-r live.json` gives this percentile directly. This is the **primary** test of whether the system still works):
 
-| 指标 | 合格线 |
+| Metric | Pass line |
 | --- | --- |
-| 期望值（每笔 / 初始风险） | > 0.3 R |
-| 盈利因子（总盈利 ÷ 总亏损） | > 1.4 |
-| 最大回撤 | < 25%（按 0.5% 单笔风险回测；超过就降仓位重测，不放宽门槛） |
-| MAR（年化收益 ÷ 最大回撤） | > 0.5，两者都取回测或实盘实际值 |
-| 违规 + 漏单占比 | < 5% |
+| Expected value (per trade / initial risk) | > 0.3 R |
+| Profit factor (gross profit ÷ gross loss) | > 1.4 |
+| Maximum drawdown | < 25% (backtested at 0.5% risk per trade; above it, cut the size and retest; do not loosen the line) |
+| MAR (annual return ÷ maximum drawdown) | > 0.5, both from actual backtest or live values |
+| Violations + missed signals | < 5% |
 
-每次评估还要看两个对照，回测工具都直接给出：(1) **去掉最大两笔之后的合计**，如果它接近零，说明结果只是在等下一轮大行情；(2) **基准“同等平均敞口的现货买入持有，其余放现金”**，跑不赢它的部分就不是 alpha。目前的实测见 3.1：去掉最大两笔之后是 +57.5R，相对基准的 alpha 统计上不显著。
+Each evaluation also looks at two comparisons, both given directly by the backtester: (1) **the total without the two largest trades**: if it is near zero, the result is just waiting for the next big move; (2) **the benchmark "spot buy-and-hold at the same average exposure, the rest in cash"**: whatever does not beat it is not alpha. The current measurements are in 3.1: +57.5R without the two largest trades, and alpha against the benchmark not statistically significant.
 
-**何时改系统**：只在季度评估时，且只改一个变量，且必须有回测支持；实盘一个季度的 1 到 3 笔结果本身不构成改参数的理由。
+**When to change the system:** only at the quarterly evaluation, one variable at a time, and only with backtest support; a quarter's 1 to 3 live trades are not by themselves a reason to change a parameter.
 
-**何时停止**（以 R 计，随仓位规模自动缩放，停止线必须高于回测最大回撤，否则系统在正常的最坏情形里就会被你停掉）：
+**When to stop** (in R, so it scales with position size; the stop lines must lie beyond the backtest's maximum drawdown, or you will stop the system in its normal worst case):
 
-- 以 R 计的回撤达到回测最大回撤的 1 倍时：停两周，重读本文档和交易日志，逐笔核对是否按规则执行。
-- 达到回测最大回撤的 1.5 倍（或绝对值 30%，取小者）时：停止实盘，退回模拟盘重新验证。
-- 回测完成前的默认值：净亏 12R 停两周，净亏 18R 停实盘（按 0.75% 单笔风险即约 9% 和 13.5%）。这里的 R 是**整个单位**的 R（权益的 0.75%）。两个切点时日志和回测工具按每一笔记 R，一笔的 1R 是权益的 0.375%，两笔的 R 才合一个单位的 R：对照这两条线时把各笔 R 的累计除以 2，等价地，线是每笔 R 口径的 24R 和 36R。直接拿每笔 R 的 12R 去比，会在权益只回撤约 4.5% 时就停下来。只设一个切点时两种口径相同。
-- 这两条线只是最后的保险，不是判断系统是否失效的检验：审计的模拟显示，一个优势为零的系统（一个切点、每笔下整个单位，R 即单位 R）在 2 年内触及 12R 回撤的概率只有 0.6%（中位数要 79 笔，大约 9 年），5 年内触及 18R 的概率是 2.6%。同一个零优势的系统，上面的 bootstrap 检验在 16 笔之后有 38% 的概率把它识别出来，所以以它为主。
-- 如果回测最大回撤本身超过 20%，不要提高停止线，而是把单笔风险降到 0.5% 重新回测。
-
----
-
-## 6. 操作手册与禁令
-
-### 6.1 进场检查表
-
-每笔交易进场前逐项确认：
-
-- [ ] 信号在日线收盘后成立（00:00 或 12:00 UTC 切点，面板上刚收盘的那一行），不是盘中
-- [ ] 张数是面板该切点那一行给出的张数（两个切点时是半个单位，`SIGNAL_PHASES` 只设一个切点时是整个单位），该切点在这个标的上还没有持仓；日志里写明切点
-- [ ] 市场状态允许该模块开仓
-- [ ] 资金费过滤通过（折算到 8h）
-- [ ] 止损价、止损距离、仓位已按公式算出并取了名义上限（`/api/signals` 或终端的 SIGNALS 面板），最小下单量的亏损在预算内，并经 Pegasus 预览的风控通过
-- [ ] 加上这笔后组合热度 ≤ 2.5%（按当前止损价、高相关乘 1.5）
-- [ ] 日志已写：模块、理由、止损、出场规则、资金费预期
-- [ ] 进场单完全成交后交易所侧止损单已生成（标记价触发、只减仓），委托号已记入日志；只部分成交的已按 4.2 的 (5) 处理；终端没有「止损单未创建」的提醒，有的话已手工补挂或已市价离场（4.2）
-- [ ] 该标的上已经出场的那几笔，其止损单已撤掉（Stops 标签页）：现存的止损单只对应仍持有的各笔，数量之和等于持仓张数，持仓表的 Stop 栏没有标记
-
-### 6.2 禁令
-
-1. 不在亏损头寸上加仓。
-2. 不撤销或放宽止损。已经平掉的那一笔，它的止损单必须撤掉（4.2），这不算撤销止损；仍持有的任何一笔，止损单不许撤。
-3. 不在盘中因为“看起来要反转”而平仓。
-4. 不在连续盈利后放大单笔风险。
-5. 不在连续亏损后为了“回本”放大单笔风险。
-6. 不交易没有日线收盘确认的突破。
-7. 不在重大宏观事件（美联储议息、CPI）前两小时开新仓。
-8. 不用交易所提供的高杠杆。杠杆是仓位公式的结果，不是输入。
-9. 不听任何人的观点改变已有仓位，包括本文档的作者。
-10. 熔断触发当天不开新仓、不加仓，也不为了开仓而解除 kill switch；但止损和规则出场必须照常执行（平仓方向的订单、「Close」按钮和交易所侧止损单都不受熔断影响）。
-11. 不漏单。成立的信号没有执行，和违规交易一样记账。
-
-### 6.3 心理
-
-你会经历：连续 8 到 12 次止损（趋势系统的正常现象）、眼看利润回吐一半后才被通道出场（也是正常的，这是拿住大趋势的代价）、震荡半年账户缓慢流血。每一种都会让你想改系统。改系统的唯一合法时间是季度评估，唯一合法依据是回测数据。
-
-把每笔交易的盈亏除以初始风险，用 R 记账而不是用钱。两个切点时“每笔”指每个切点的那一笔（lot），除以的是这一笔自己的初始风险（进场价到初始止损的距离 × 这一笔的张数）；回测工具的 R 统计、`--live-r` 和执行跟踪误差都是这个口径。只有第 5 节的两条停止线按整个单位的 R 计，换算写在那里。一笔 +3R 和一笔 −1R 的意义比它们的金额清楚得多。
+- When the drawdown in R reaches 1 times the backtest's maximum drawdown: pause for two weeks, reread this document and the trade log, and check trade by trade that the rules were followed.
+- At 1.5 times the backtest's maximum drawdown (or 30% absolute, whichever is smaller): stop live trading and go back to paper to revalidate.
+- Defaults before the backtest is done: pause for two weeks at a net loss of 12R, stop live trading at 18R (about 9% and 13.5% at 0.75% risk per trade). Here R is the R of a **whole unit** (0.75% of equity). With two cuts, the log and the backtester count R per lot, one lot's 1R being 0.375% of equity, so two lots' R make one unit's R: when comparing with these lines, divide the lots' cumulative R by 2, or equivalently, the lines are 24R and 36R in per-lot R. Comparing per-lot R directly with 12R would stop you when equity has fallen only about 4.5%. With a single cut both measures are the same.
+- These two lines are only the last insurance, not the test of whether the system has failed: the audit's simulation shows that a zero-edge system (one cut, a whole unit per trade, R being the unit's R) reaches a 12R drawdown within 2 years with a probability of only 0.6% (a median of 79 trades, about 9 years), and 18R within 5 years with 2.6%. For the same zero-edge system, the bootstrap test above identifies it after 16 trades with a probability of 38%, so it is the primary test.
+- If the backtest's maximum drawdown itself exceeds 20%, do not raise the stop lines; cut the risk per trade to 0.5% and backtest again.
 
 ---
 
-## 7. 认知升级路径
+## 6. Operating manual and prohibitions
 
-按顺序读，每本都和本文档对照：
+### 6.1 Entry checklist
 
-1. **《海龟交易法则》Curtis Faith**：趋势跟踪的完整系统和心理，本框架模块 A 的直接来源。
-2. **《Trading Risk》Kenneth Grant**：仓位、组合热度、回撤管理，职业风控的思维方式。
-3. **《金融怪杰》Jack Schwager**：各种风格的顶级交易员访谈，看他们如何谈论风险而不是预测。
-4. **《Trend Following》Michael Covel**：趋势跟踪的历史证据和哲学。
-5. **论文 *Time Series Momentum*（Moskowitz, Ooi, Pedersen 2012）** 和 ***A Century of Evidence on Trend-Following Investing*（Hurst, Ooi, Pedersen 2017）**：趋势溢价为什么跨资产、跨百年存在。
-6. **论文 *Risks and Returns of Cryptocurrency*（Liu, Tsyvinski，Review of Financial Studies 2021）**：加密资产收益与股票、货币、商品等传统风险因子基本无关，但可被时间序列动量和投资者关注度预测；以及 ***Common Risk Factors in Cryptocurrency*（Liu, Tsyvinski, Wu，Journal of Finance 2022）**：加密资产的三因子结构（市场、规模、动量），动量因子在其中最显著。
-7. **《Expected Returns》Antti Ilmanen**：风险溢价的全景，理解你赚的到底是哪种钱。
-8. **《Fortune's Formula》William Poundstone**：Kelly 的故事和为什么没人用满 Kelly。读完之后不要把单笔风险提到 1% 以上。
-9. **《Adaptive Markets》Andrew Lo**：市场效率是动态的，优势会衰减，为什么要持续评估。
+Before each entry, confirm one by one:
 
-数据来源：Coinglass（OI、强平、资金费跨所对比）、OKX 的 `open-interest`、`funding-rate-history`（仅近 3 个月）、`liquidation-orders` 接口；多年资金费历史用 Binance / Bybit 的接口或数据商。
+- [ ] The signal fired after a daily close (the 00:00 or 12:00 UTC cut, the panel's row that just closed), not intraday
+- [ ] The contracts are those on the panel's row for this cut (half a unit with two cuts, a whole unit when `SIGNAL_PHASES` sets a single cut), and this cut has no position on this instrument yet; the log names the cut
+- [ ] The market regime allows this module to open
+- [ ] The funding filter passes (normalised to 8h)
+- [ ] The stop price, stop distance and size were computed by the formula with the notional cap applied (`/api/signals` or the terminal's SIGNALS panel), the minimum order size's loss is within budget, and Pegasus's previewed risk checks pass
+- [ ] Portfolio heat including this trade ≤ 2.5% (at current stop prices, correlated × 1.5)
+- [ ] The log is written: module, reason, stop, exit rule, expected funding
+- [ ] After the entry fully filled, the exchange-side stop exists (mark-triggered, reduce-only) and its order id is logged; a partial fill was handled per 4.2 (5); the terminal shows no "stop-loss not created" alert, or if it did, a stop was added by hand or the position exited at market (4.2)
+- [ ] The stops of lots already exited on this instrument are cancelled (Stops tab): the remaining stop orders belong only to lots still held, their sizes sum to the position's contracts, and the positions table's Stop column shows no mark
+
+### 6.2 Prohibitions
+
+1. Never add to a losing position.
+2. Never remove or loosen a stop. A lot already closed must have its stop cancelled (4.2); that is not removing a stop; for any lot still held, its stop may not be cancelled.
+3. Never close intraday because it "looks like a reversal".
+4. Never raise the risk per trade after a winning streak.
+5. Never raise the risk per trade after a losing streak to "win it back".
+6. Never trade a breakout without a confirmed daily close.
+7. Never open a new position within two hours before a major macro event (an FOMC decision, CPI).
+8. Never use the high leverage the exchange offers. Leverage is the output of the sizing formula, not an input.
+9. Never change an existing position because of anyone's opinion, including this document's author.
+10. On a day the breaker trips, open nothing and add nothing, and do not release the kill switch to open a position; but stops and rule exits must still be executed (closing orders, the "Close" button and exchange-side stops are not affected by the breaker).
+11. Never miss a signal. A signal that fired and was not executed is booked like a rule violation.
+
+### 6.3 Psychology
+
+You will go through: 8 to 12 stop-outs in a row (normal for a trend system), watching half the profit given back before the channel exit (also normal, the price of holding big trends), and six months of slow bleeding in a range. Each will make you want to change the system. The only legitimate time to change it is the quarterly evaluation, and the only legitimate basis is backtest data.
+
+Divide each trade's P&L by its initial risk: keep the books in R, not in money. With two cuts, "each trade" means each cut's lot, divided by that lot's own initial risk (the distance from entry to initial stop × that lot's contracts); the backtester's R statistics, `--live-r` and the execution tracking error all use this measure. Only the two stop lines of section 5 count in whole-unit R, with the conversion given there. A +3R trade and a −1R trade say far more than their amounts.
 
 ---
 
-## 8. Pegasus 第二期需要补的功能
+## 7. Reading path
 
-按本框架的需求排序：
+Read in order, comparing each with this document:
 
-1. **止损单的其余操作**：终端已经能列出、移动、撤销止损单，也能给没有止损的仓位补挂（Stops 标签页和持仓表的 Stop 栏，见 4.2）。还缺：直接修改止损单的数量（现在是先撤后挂）、修改还没成交的进场单所附带的止损（现在是撤单重下）、止盈单。接真实的 OKX 账户之前，按 4.2 末尾的说明在 OKX 模拟盘把挂、移、撤各验证一次；再用一张部分成交后撤掉的限价单、和一个手工平掉的仓位各试一次，记下止损单的去向（这两种情形官方文档没有写明）。
-2. **仓位计算器**：输入止损价，按单笔风险、名义上限、组合热度和一张的亏损自动算出张数并预览。
-3. **现货多头**：让终端能下现货单、把现货仓位计入敞口限额（4.2 的可选做法目前只能在 OKX 上手工执行）。
-4. **交易日志**：每笔交易绑定模块、切点、理由、检查表、交易所止损委托号、R 结果；周报自动生成；漏单记录。
-5. **资金费账本**：按仓位累计实际资金费成本。
-6. **第二档速度**：原计划是 250 日突破 / 100 日出场的慢速套。审计用四档速度试过（20/10、55/20、120/40、250/100），夏普依次是 0.86、0.49、0.39、0.26：慢的最差，快的最好。四档里挑一档有过拟合的风险，只能当方向看；如果要加第二档，先把快的一侧（20/10）登记成假设，用 `pnpm backtest --entry-channel 20 --exit-channel 10` 和参数网格检验，一次只改一个变量。
+1. ***The Complete TurtleTrader* / *Way of the Turtle*, Curtis Faith:** a complete trend-following system and its psychology; the direct source of module A.
+2. ***Trading Risk*, Kenneth Grant:** sizing, portfolio heat, drawdown management; how professional risk managers think.
+3. ***Market Wizards*, Jack Schwager:** interviews with top traders of every style; note how they talk about risk rather than prediction.
+4. ***Trend Following*, Michael Covel:** the historical evidence and philosophy of trend following.
+5. **The papers *Time Series Momentum* (Moskowitz, Ooi, Pedersen 2012)** and ***A Century of Evidence on Trend-Following Investing* (Hurst, Ooi, Pedersen 2017):** why the trend premium exists across assets and across a century.
+6. **The paper *Risks and Returns of Cryptocurrency* (Liu, Tsyvinski, Review of Financial Studies 2021):** crypto returns are largely unrelated to traditional risk factors of stocks, currencies and commodities, but are predicted by time-series momentum and investor attention; and ***Common Risk Factors in Cryptocurrency* (Liu, Tsyvinski, Wu, Journal of Finance 2022):** crypto's three-factor structure (market, size, momentum), momentum being the most significant.
+7. ***Expected Returns*, Antti Ilmanen:** the full landscape of risk premia; understanding which kind of money you are actually earning.
+8. ***Fortune's Formula*, William Poundstone:** the story of Kelly and why nobody uses full Kelly. After reading it, do not raise the risk per trade above 1%.
+9. ***Adaptive Markets*, Andrew Lo:** market efficiency is dynamic and edges decay; why evaluation never stops.
 
-已完成：熔断期间放行平仓方向的订单（净持仓 reduce-only、双向模式的平仓方向）；信号面板（两个切点、冲击日和 OI、空头开关）；进场单附带止损；止损单的列出、移动、撤销和补挂（Stops 标签页，持仓表的 Stop 栏）；纸面交易（OKX 实盘行情加本地虚拟账户，`pnpm start --paper`）；持仓超过单品种上限时的提示；回测工具（`pnpm backtest`，见第 5 节）。
+Data sources: Coinglass (OI, liquidations, cross-exchange funding), OKX's `open-interest`, `funding-rate-history` (last 3 months only) and `liquidation-orders` endpoints; for multi-year funding history, Binance / Bybit endpoints or data vendors.
 
 ---
 
-## 9. 一句话版本
+## 8. Features Pegasus needed in its second phase
 
-在日线上只做多 BTC 和 ETH 的 55 日突破（空头默认关闭），用 2.5 倍 ATR 止损（随进场单挂在交易所）、止损跟着 20 日通道上移，每笔只冒 0.75% 权益的险、名义不超过权益的 10%，总敞口不超过一半权益，极端拥挤的一边不去，瀑布之后不接刀，每天只在 UTC 0 点和 12 点两次收盘后各看一次、各下半个单位（只设一个切点时每天看一次、下整个单位），每季度只用数据评估一次，永远不违反禁令。
+In order of this framework's needs:
 
-这就是全部。它不性感，但它是少数真正能让一个资金量中等的个人在永续合约市场里长期存活并盈利的方法。
+1. **The remaining stop operations:** the terminal can already list, move and cancel stops, and add one to a position without (the Stops tab and the positions table's Stop column, see 4.2). Still missing: editing a stop's size directly (today it is cancel then re-place), editing the stop attached to an unfilled entry order (today it is cancel and re-place the order), and take-profit orders. Before connecting a real OKX account, verify placing, moving and cancelling once each on OKX demo trading as described at the end of 4.2; then try once a limit order cancelled after a partial fill and once a position closed by hand, and note what happens to the stop (OKX's documentation does not say for these two cases).
+2. **Position calculator:** enter a stop price and get the contracts automatically from the risk per trade, the notional cap, portfolio heat and the loss per contract, with a preview.
+3. **Spot longs:** let the terminal place spot orders and count spot positions in the exposure limits (the optional approach of 4.2 can only be done by hand on OKX today).
+4. **Trade journal:** each trade tied to its module, cut, reason, checklist, exchange stop order id and R result; weekly reports generated automatically; missed signals recorded.
+5. **Funding ledger:** the actual funding cost accumulated per position.
+6. **A second speed:** the original plan was a slow set with 250-day breakouts / 100-day exits. The audit tried four speeds (20/10, 55/20, 120/40, 250/100), with Sharpe ratios of 0.86, 0.49, 0.39 and 0.26: the slow one worst, the fast one best. Picking one of four risks overfitting and can only indicate a direction; to add a second speed, first register the fast side (20/10) as a hypothesis and test it with `pnpm backtest --entry-channel 20 --exit-channel 10` and the parameter grid, one variable at a time.
+
+Done: closing orders allowed while the breaker is on (reduce-only in net mode, the closing side in long/short mode); the signals panel (two cuts, shock days and OI, the short switch); stops attached to entry orders; listing, moving, cancelling and adding stops (the Stops tab, the positions table's Stop column); paper trading (OKX live market data plus a local simulated account, `pnpm start --paper`); a warning when a position exceeds the per-instrument cap; the backtester (`pnpm backtest`, see section 5).
+
+---
+
+## 9. The one-sentence version
+
+On daily bars, trade only long 55-day breakouts on BTC and ETH (shorts off by default), with a 2.5 ATR stop (resting on the exchange with the entry) trailed up along the 20-day channel, risking only 0.75% of equity per trade with a notional of at most 10% of equity and total exposure at most half the equity; stay off an extremely crowded side, never catch the knife after a cascade, look only after each of the two daily closes at 00:00 and 12:00 UTC and take half a unit at each (with a single cut, look once a day and take a whole unit), evaluate only once a quarter and only with data, and never break the prohibitions.
+
+That is all. It is not glamorous, but it is one of the few ways that can really let an individual of moderate means survive and profit in perpetual swaps over the long run.

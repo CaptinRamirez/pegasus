@@ -27,7 +27,7 @@ export const DIP_SHARE = '0.05';
 export const DIP_HOLD_MS = 5 * 86_400_000;
 export const DIP_MAX_POSITIONS = 20;
 /**
- * The sixth book (ladder, 第 6 本账 of the proposal): ETH and BTC perps bought in lots on the way down and sold together on the
+ * The sixth book (ladder, the sixth book of the proposal): ETH and BTC perps bought in lots on the way down and sold together on the
  * bounce, never stopped out. Each lot is LADDER_SHARE of the book's starting capital in notional; a first lot when the 1H close
  * is under LADDER_POS_MAX of the last 20 closed daily bars' range with 1H RSI14 under LADDER_RSI_IN; one more lot each time the
  * close is LADDER_ADD_ATR daily ATR14 under the last lot, up to LADDER_MAX_LOTS; all lots sold when the 1H close is at or above
