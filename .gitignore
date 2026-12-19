@@ -1,0 +1,27 @@
+node_modules/
+dist/
+# the page built for the --campaign stack (scripts/start.mjs), apart from the one another stack serves
+dist-campaign/
+# and the one built for the --trader stack
+dist-trader/
+build/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+coverage/
+.vite/
+.turbo/
+pgdata/
+# written by the API: the saved kill switch / day baseline (STATE_FILE) and the daily log files (LOG_DIR)
+/data/
+/logs/
+# written by the backtester: downloaded history and run output
+/packages/backtest/.cache/
+/packages/backtest/out/
+# private research notes and the owner's strategy letter: kept locally, not published
+/docs/proposals/
+/docs/audits/
+/docs/strategy.md
+/docs/edge-research.md
